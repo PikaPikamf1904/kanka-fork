@@ -1,0 +1,99 @@
+# The Treasury and the daily Goblin Gazette
+
+Two features added together on `claude/chronicle-treasury-gazette`. Neither needs a paid service.
+
+## The Treasury (`/treasury`)
+
+One page, linked once in the sidebar. Tabs: each character the reader manages (the DM sees every party
+character), **Party stash**, **Loot**, the other party characters (read-only), and **History**. Party
+character pages get a short **Belongings** section linking back to the Treasury.
+
+What it does:
+
+- **Inventories**: weapons, armour, gear, magic items, consumables, quest items, treasure and other; quantity,
+  rarity, equipped, attunement (at most three attuned items), description; search and filter by kind.
+- **Coins**: cp, sp, ep, gp and pp as whole numbers. Spend, send to the stash or another character, change
+  denominations (exact changes only), and share the stash equally (each denomination is divided; the
+  remainder stays in the stash). Balances can never go below zero.
+- **Party stash**: deposit, take, return. Any linked player may use it.
+- **Trades**: "Offer to…" another character. Their player accepts or declines; the item moves only on
+  acceptance, in one transaction. An offer lapses if the item has moved meanwhile.
+- **Loot** (DM): a bundle is created hidden, filled with items and coins, optionally linked to a session
+  journal, then released. Players claim items or coins; the DM can also move things directly. Closing can
+  send the leftovers to the stash. Nothing is handed out automatically.
+- **Identification** (DM): an item can carry secret details (true name, true rarity, true attunement, a DM
+  description, hidden properties and curses). Secrets live in a separate DM-only table; players see only the
+  public name and description. Revealing a property, the name, the rarity or the attunement copies just that
+  into the public item. The item shows Unidentified / Partly identified until everything is revealed.
+- **Item catalog**: suggestions from the D&D 2024 SRD 5.2 (names, categories, rarities and one line of rules
+  facts; no prices). The CC-BY-4.0 attribution is shown whenever an SRD item is used. Custom items are free text.
+- **History**: every change is appended to a ledger that cannot be edited or deleted, even by the database
+  owner. The DM fixes mistakes with **Reverse…** (with a recorded reason) or **Correct** (set a quantity).
+- **Who manages which character** (DM): links player accounts to characters. Players change only the
+  inventories of their linked characters; everything else they can read. Assistants (OAuth/MCP) cannot read
+  or change the Treasury.
+
+Out of scope by design: shops, crafting, encumbrance, loadouts, a combat tracker, character sheets,
+notifications, extra dashboards.
+
+### Database (`supabase/migrations/20261206000100_treasury.sql`)
+
+Tables: `character_controllers`, `inv_bundles`, `inv_holders`, `inv_items`, `inv_item_secrets`,
+`inv_ledger`, `inv_offers`. Row Level Security on all of them; every change goes through a
+`SECURITY DEFINER` function with a pinned `search_path` (`inv_item_add`, `inv_item_edit`, `inv_item_move`,
+`inv_item_remove`, `inv_coins_move`, `inv_coins_convert`, `inv_coins_split`, `inv_offer_create`,
+`inv_offer_decide`, `inv_bundle_save`, `inv_bundle_state`, `inv_item_reveal`, `inv_adjust`, `inv_correct`,
+`inv_set_controller`, `inv_holder`, `inv_players`). Each change takes a request ID, so a retried click is
+applied once. Concurrent claims of the same item are serialised; only one succeeds.
+
+## The daily Gazette
+
+An approved story can be scheduled for a morning; the database prints it at that time on its own.
+
+- **Release without visitors**: `pg_cron` (included with Supabase at no cost) runs
+  `private.release_due_stories_job()` every minute. It prints approved, scheduled stories whose time has
+  passed, through the same rules as before. A story printed a minute late is still dated by its scheduled
+  time. The old "release when someone opens Chronicle" path stays as a fallback; both are idempotent.
+- **Morning time**: `campaign_settings.gazette_time`, default `05:45`, read in the campaign time zone
+  (America/Phoenix has no daylight saving, so always 12:45 UTC). The DM changes it on the news desk.
+- **News desk → Daily editions**: how many stories are scheduled and through which date, mornings with no
+  story, a warning when three or fewer remain, the list in order with ↑/↓ (the mornings stay, the stories
+  swap), Unschedule (the story stays approved), and "Schedule approved stories, one each morning" from a
+  chosen date. Mornings that already have a story are skipped, so hand-placed stories keep their day.
+- **DM desk**: a notice when the queue is empty or nearly empty.
+- **Approving imported stories**: "Schedule one per morning" fills the chosen stories into the mornings after
+  the current queue, at the morning time. The DM still reads and confirms every story.
+- **Package import**: besides headline, subtitle, byline, reliability, section and date, a story may carry
+  `**Sources: …**`, `**DM note: …**` (repeatable) and `**Status: Draft**`. Sources and notes go to the
+  proposal's DM-only fields and are never printed; a story whose text appears to contain a DM note is refused.
+  A story marked as not ready is left unticked. Duplicate headlines are refused as before. Up to 40 stories
+  can be approved in one batch.
+- **Players**: the home page's Gazette card shows the latest story's date and a **New edition** mark when it
+  was printed after the reader's previous visit (kept in their browser only). Unprinted stories are invisible
+  to players everywhere, including search.
+
+Database: `supabase/migrations/20261206000200_daily_gazette.sql` (`gazette_time`,
+`private.release_due_stories_job`, the `pg_cron` job, `news_schedule_daily`, `news_reorder_schedule`, batch
+limit 40).
+
+## Deploying (needs the DM's explicit approval of this release)
+
+1. Apply `20261206000100_treasury.sql`, then `20261206000200_daily_gazette.sql`, to the hosted project.
+2. Check the job exists: `select jobname, schedule, active from cron.job;` should list
+   `chronicle-release-due-stories`, `* * * * *`, active. If the migration printed "pg_cron could not be
+   enabled", enable the extension in the Supabase dashboard (Database → Extensions → pg_cron) and run the
+   `cron.schedule(...)` line from the migration once.
+3. Check the time zone is America/Phoenix and the morning time is 05:45 (news desk → Daily editions).
+4. Merge the branch; Cloudflare Pages builds the site.
+5. Link each player account to their character (Treasury → Who manages which character).
+
+Rollback notes are at the top of each migration. Ledger rows are append-only by design; to remove the
+Treasury entirely, drop its tables.
+
+## Tests
+
+- Database: `tests/db/treasury.test.ts` (21), `tests/db/daily-gazette.test.ts` (11, including a real
+  `pg_cron` run where the extension is installed), `tests/db/gazette-batch.test.ts`.
+- Unit: `src/lib/treasury.test.ts`, `src/lib/gazetteQueue.test.ts`, `src/lib/gazettePackage.test.ts`.
+- Browser: `tests/e2e/treasury.spec.ts`, `tests/e2e/daily-gazette.spec.ts` (both check that no API
+  response sent to the player contains a secret or an unprinted headline, and phone width).
