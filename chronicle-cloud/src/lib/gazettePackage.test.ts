@@ -63,3 +63,30 @@ describe('Gazette package import', () => {
     expect(s[0]!.body).not.toMatch(/Dear Editor/);
   });
 });
+
+describe('DM-only labels in a package', () => {
+  const pkg = (labels: string, body = 'The goats were seen.') => parseGazettePackage(
+    `## 2027-01-05 05:45 MST — Synthetic Goats\n**By Gribble Inkfinger, Senior Military Correspondent**\n**Reliability: Rumor**\n${labels}\n\n${body}\n`, 'America/Phoenix').stories[0]!;
+
+  it('keeps DM notes and sources out of the body', () => {
+    const s = pkg('**DM note: ZZPRIVATE ties to the quarry.**\n**Sources: Session 12; The Quarry**');
+    expect(s.dmNotes).toEqual(['ZZPRIVATE ties to the quarry.']);
+    expect(s.sources).toEqual(['session-12', 'the-quarry']);
+    expect(s.body).toBe('The goats were seen.');
+    expect(s.body).not.toContain('ZZPRIVATE');
+    expect(s.problems).toEqual([]);
+    expect(s.ready).toBe(true);
+  });
+
+  it('refuses a story whose text seems to hold a DM note, instead of printing it', () => {
+    for (const body of ['Goats.\n\nDM note: the goats are spies.', 'Goats.\n**DM only:** spies.', 'Goats.\n> Spoiler: spies.', 'Goats.\n<!-- spies -->']) {
+      expect(pkg('', body).problems.join(' ')).toMatch(/DM note/);
+    }
+    expect(pkg('', 'The DM, a goat, said nothing.').problems).toEqual([]);
+  });
+
+  it('leaves a story marked as a draft unticked', () => {
+    expect(pkg('**Status: Draft**').ready).toBe(false);
+    expect(pkg('**Status: Approved**').ready).toBe(true);
+  });
+});

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { GazetteQueueAlert } from './GazetteQueue.tsx';
 import { TimezoneField } from './ScheduleControls.tsx';
 import { MysteriesPanel } from './MysteryStudio.tsx';
 import { InvitationsPanel } from './Invitations.tsx';
@@ -34,6 +35,7 @@ export function DmDesk() {
   return (
     <div>
       <h1 className="page-title">DM desk</h1>
+      <GazetteQueueAlert />
       <MysteriesPanel />
       <DmOverview />
       <section className="panel">

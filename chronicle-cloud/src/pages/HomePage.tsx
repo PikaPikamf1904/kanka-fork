@@ -166,6 +166,11 @@ export function HomePage() {
                 <>
                   <p className="now-kicker">{sectionLabel(d.headline.news?.section)} · {reporter(d.headline.news?.reporter).name}</p>
                   <p className="now-big now-headline"><Link to={`/news/${d.headline.slug}`}>{d.headline.title}</Link></p>
+                  <p className="fine-print">
+                    {d.headline.published_at && <>Printed {new Date(d.headline.published_at).toLocaleDateString(undefined, { dateStyle: 'long' })}</>}
+                    {isNewSince(d.headline.published_at, previousVisit) && <> <span className="badge badge-ok">New edition</span></>}
+                    {' · '}<Link to="/news/archive">Earlier editions</Link>
+                  </p>
                 </>
               ) : <p className="muted">{GAZETTE.tagline} Nothing printed yet.</p>}
               {d.letter && (

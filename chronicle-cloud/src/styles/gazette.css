@@ -208,3 +208,21 @@
 .gz-import-list label { display: grid; gap: 0.25rem; max-width: 22rem; }
 .gz-import-list .checkbox { display: inline; max-width: none; }
 .gz-import-text { border-left: 2px solid color-mix(in srgb, var(--gz-rule) 30%, transparent); padding-left: 0.75rem; margin-top: 0.5rem; }
+
+/* The daily editions queue on the news desk. */
+.gz-queue { display: grid; gap: 0.6rem; }
+.gz-queue-summary { font-family: var(--font-ui); display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.gz-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.gz-inline input { min-height: 36px; padding: 0.25rem 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.gz-queue-warning { border-left: 4px solid var(--crimson); }
+.gz-queue-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; }
+.gz-queue-list li { display: grid; grid-template-columns: minmax(9rem, auto) 1fr auto; align-items: center; gap: 0.25rem 0.75rem; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+.gz-queue-when { font-family: var(--font-ui); font-variant-numeric: tabular-nums; color: var(--muted); }
+.gz-queue-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.gz-queue-pick { border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; }
+.gz-queue-pick ul { list-style: none; padding: 0; margin: 0.25rem 0 0.5rem; display: grid; gap: 0.2rem; }
+.gz-queue-pick .row-wrap { flex-wrap: wrap; }
+.gz-queue-pick input[type='date'] { min-height: 40px; padding: 0.25rem 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+@media (max-width: 640px) {
+  .gz-queue-list li { grid-template-columns: 1fr; }
+}

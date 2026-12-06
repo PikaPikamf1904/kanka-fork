@@ -262,6 +262,8 @@ export async function listGazetteHeadlines(): Promise<string[]> {
 }
 export interface ImportedStory {
   title: string; subtitle: string; body: string; section: NewsSection; reliability: NewsReliability; reporter: string; suggested_publish_at: string | null;
+  /** DM-only: wiki pages the story draws on, and private notes (never copied into the story). */
+  based_on?: string[]; warnings?: string[];
 }
 /**
  * The DM imports stories from a Gazette package: they become waiting proposals (one statement, all or
@@ -334,6 +336,30 @@ export async function listScheduled(): Promise<Map<string, string>> {
 export async function scheduleStory(articleId: string, at: Date | null, version?: number): Promise<void> {
   const { error } = await supabase.rpc('news_schedule', { p_article: articleId, p_at: at ? at.toISOString() : null, p_expected_version: version === undefined ? null : `v${version}` });
   if (error) throw toChronicleError(error);
+}
+
+/** DM, website only: put approved stories on consecutive mornings from `start` (YYYY-MM-DD, campaign zone), skipping taken mornings. */
+export async function scheduleDaily(articleIds: string[], start: string): Promise<{ article_id: string; publish_at: string; date: string }[]> {
+  const { data, error } = await supabase.rpc('news_schedule_daily', { p_articles: articleIds, p_start: start });
+  if (error) throw toChronicleError(error);
+  return data as never;
+}
+
+/** DM, website only: give already scheduled stories the same set of times in a new order. */
+export async function reorderSchedule(articleIds: string[]): Promise<void> {
+  const { error } = await supabase.rpc('news_reorder_schedule', { p_articles: articleIds });
+  if (error) throw toChronicleError(error);
+}
+
+/** The Gazette's morning time, "HH:MM" in the campaign zone ('05:45' before the migration). */
+export async function getGazetteTime(): Promise<string> {
+  const { data, error } = await supabase.from('campaign_settings').select('gazette_time').maybeSingle();
+  const t = (data as { gazette_time?: string } | null)?.gazette_time;
+  return !error && t && /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '05:45';
+}
+/** DM: set the Gazette's morning time. */
+export async function setGazetteTime(time: string): Promise<void> {
+  must(await supabase.from('campaign_settings').update({ gazette_time: time }).eq('id', true).select('title'));
 }
 
 /** The campaign's time zone (IANA name); 'UTC' until the DM sets one or before the migration. */
