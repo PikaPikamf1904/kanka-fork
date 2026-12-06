@@ -244,10 +244,14 @@ export interface NewsProposal {
 }
 const PROPOSAL_COLUMNS = 'id, title, subtitle, summary, body, section, reliability, reporter, dateline, in_world_date, based_on, warnings, created_at, created_via';
 export async function listNewsProposals(): Promise<NewsProposal[]> {
-  const ask = (cols: string) => supabase.from('news_proposals').select(cols).eq('status', 'pending').order('created_at', { ascending: true }).limit(50);
-  let { data, error } = await ask(`${PROPOSAL_COLUMNS}, suggested_publish_at`);
+  // Stories imported together share one created_at: their suggested times keep the package's order.
+  const ask = (cols: string, byTime: boolean) => {
+    const q = supabase.from('news_proposals').select(cols).eq('status', 'pending').order('created_at', { ascending: true });
+    return (byTime ? q.order('suggested_publish_at', { ascending: true, nullsFirst: false }) : q).order('title').limit(50);
+  };
+  let { data, error } = await ask(`${PROPOSAL_COLUMNS}, suggested_publish_at`, true);
   // Before migration 20261127000100 there is no suggested time: read the rest.
-  if (error && (error.code === '42703' || error.code === 'PGRST204')) ({ data, error } = await ask(PROPOSAL_COLUMNS));
+  if (error && (error.code === '42703' || error.code === 'PGRST204')) ({ data, error } = await ask(PROPOSAL_COLUMNS, false));
   // Before migration 20261116000200 the table does not exist: there are simply no proposals.
   if (error) return error.code === '42P01' || error.code === 'PGRST205' ? [] : Promise.reject(new Error(error.message));
   return (data as unknown as NewsProposal[]).map((p) => ({ ...p, suggested_publish_at: p.suggested_publish_at ?? null }));

@@ -53,7 +53,10 @@ export interface Treasury {
   bundles: Bundle[];
   offers: Offer[];
   stashId: string | null;
+  /** Item and session pages this reader can open (row-level security decides), by id. */
+  pages: Map<string, PageRef>;
 }
+export interface PageRef { id: string; slug: string; title: string; type: string; visibility: string; status: string }
 
 // ---------- coins ----------
 
@@ -160,7 +163,7 @@ export function describeEntry(e: Pick<LedgerEntry, 'action' | 'item_name' | 'qua
 
 /** Everything the reader may see, in one go (row-level security decides what that is). */
 export async function loadTreasury(isDm: boolean, userId: string): Promise<Treasury> {
-  const [chars, ctrl, holders, items, bundles, offers, secrets] = await Promise.all([
+  const [chars, ctrl, holders, items, bundles, offers, secrets, pages] = await Promise.all([
     supabase.from('articles').select('id, slug, title, is_party_member').eq('type', 'character').order('title'),
     supabase.from('character_controllers').select('character_id, user_id'),
     supabase.from('inv_holders').select('id, kind, character_id, bundle_id, cp, sp, ep, gp, pp'),
@@ -168,8 +171,9 @@ export async function loadTreasury(isDm: boolean, userId: string): Promise<Treas
     supabase.from('inv_bundles').select('*').order('created_at', { ascending: false }),
     supabase.from('inv_offers').select('id, item_id, quantity, from_holder, to_holder, note, status, created_at').eq('status', 'pending'),
     isDm ? supabase.from('inv_item_secrets').select('*') : Promise.resolve({ data: [], error: null }),
+    supabase.from('articles').select('id, slug, title, type, visibility, status').in('type', ['item', 'session']).order('title').limit(2000),
   ]);
-  for (const r of [chars, ctrl, holders, items, bundles, offers, secrets]) if (r.error) throw new Error(r.error.message);
+  for (const r of [chars, ctrl, holders, items, bundles, offers, secrets, pages]) if (r.error) throw new Error(r.error.message);
   const allHolders = (holders.data ?? []) as Holder[];
   return {
     characters: (chars.data ?? []) as CharacterRef[],
@@ -180,6 +184,7 @@ export async function loadTreasury(isDm: boolean, userId: string): Promise<Treas
     bundles: (bundles.data ?? []) as Bundle[],
     offers: (offers.data ?? []) as Offer[],
     stashId: allHolders.find((h) => h.kind === 'stash')?.id ?? null,
+    pages: new Map(((pages.data ?? []) as PageRef[]).map((a) => [a.id, a])),
   };
 }
 

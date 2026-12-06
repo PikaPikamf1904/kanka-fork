@@ -101,8 +101,9 @@ export function parseGazettePackage(markdown: string, campaignZone: string): { s
       if (key === 'source') sources.push(...label![2]!.split(/[;,]/).map((x) => slugify(x)).filter(Boolean));
       else if (key === 'dm note' || key === 'private note') {
         const note = label![2]!.trim();
-        if (note.length > 300) problems.push('A DM note is longer than 300 characters.');
-        dmNotes.push(note.slice(0, 300));
+        // Stored as "DM note: …" in a field of at most 300 characters.
+        if (note.length > 290) problems.push('A DM note is longer than 290 characters.');
+        dmNotes.push(note.slice(0, 290));
       } else if (key === 'status') ready = /^(approved|ready)$/i.test(label![2]!.trim());
       else if (key === 'reliability') reliability = RELIABILITY[label![2]!.trim().toLowerCase()] ?? null;
       else if (label?.[1]!.toLowerCase() === 'section') {

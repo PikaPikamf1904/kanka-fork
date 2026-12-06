@@ -99,6 +99,8 @@ test('fill the mornings, reorder, unschedule and reschedule; players see a story
   });
 
   // The morning comes: the database job prints the first story (as pg_cron would, with nobody signed in).
+  // (Local seed only: age the sample stories, so a freshly seeded stack cannot outrank this one.)
+  await db("update public.articles set published_at = published_at - interval '2 days' where type = 'news' and status = 'published' and published_at > now() - interval '1 day'");
   await db("update public.articles set publish_at = now() - interval '1 minute' where type = 'news' and title = $1", [T[1]]);
   await db('select private.release_due_stories_job()');
   await player.goto('/');

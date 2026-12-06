@@ -634,7 +634,9 @@ function NewsProposals({ onDone }: { onDone: (message: string) => void }) {
       let day = summarizeQueue(future, zone, campaignDay(new Date(), zone)).nextFree;
       const nextMode: Record<string, 'schedule'> = {};
       const nextWhen: Record<string, string> = {};
-      for (const p of picked) {
+      // In package order: by suggested time where there is one, then as listed.
+      const ordered = [...picked].sort((a, b) => (a.suggested_publish_at ?? '\uffff').localeCompare(b.suggested_publish_at ?? '\uffff'));
+      for (const p of ordered) {
         while (taken.has(day)) day = addDays(day, 1);
         nextMode[p.id] = 'schedule';
         nextWhen[p.id] = `${day}T${morning}`;

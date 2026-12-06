@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useIsDm, useSession } from '../lib/session.tsx';
 import { SRD_ATTRIBUTION, searchSrd, type SrdItem } from '../lib/srdItems.ts';
@@ -26,6 +26,14 @@ export function TreasuryPage() {
 
   useEffect(() => {
     document.title = 'The Treasury · Chronicle';
+  }, []);
+  const reloadRef = useRef(data.reload);
+  useEffect(() => { reloadRef.current = data.reload; });
+  useEffect(() => {
+    const onFocus = () => { if (document.visibilityState === 'visible') reloadRef.current(); };
+    document.addEventListener('visibilitychange', onFocus);
+    window.addEventListener('focus', onFocus);
+    return () => { document.removeEventListener('visibilitychange', onFocus); window.removeEventListener('focus', onFocus); };
   }, []);
 
   const run: Run = async (action, said) => {
@@ -61,7 +69,8 @@ export function TreasuryPage() {
     ];
   }, [t, party, isDm]);
   const current = tabs.find((x) => x.key === params.get('c'))?.key ?? tabs[0]?.key ?? 'stash';
-  const choose = (key: string) => setParams((p) => { p.set('c', key); return p; }, { replace: true });
+  // Another device may have changed things: refresh on every tab change and when the window comes back.
+  const choose = (key: string) => { setParams((p) => { p.set('c', key); return p; }, { replace: true }); data.reload(); };
 
   if (data.error && !t) return <p className="form-error" role="alert">{data.error} <button type="button" className="button small secondary" onClick={data.reload}>Try again</button></p>;
   if (!t) return <p className="muted" role="status">Opening the Treasury…</p>;
@@ -70,6 +79,10 @@ export function TreasuryPage() {
   const offersToMe = t.offers.filter((o) => {
     const to = t.holders.find((h) => h.id === o.to_holder);
     return to?.character_id && t.controlled.has(to.character_id);
+  });
+  const offersFromMe = t.offers.filter((o) => {
+    const from = t.holders.find((h) => h.id === o.from_holder);
+    return from?.character_id && t.controlled.has(from.character_id) && !offersToMe.includes(o);
   });
   const canUseShared = isDm || t.controlled.size > 0;
   const nameOfHolder = (id: string) => {
@@ -102,6 +115,22 @@ export function TreasuryPage() {
                     <button type="button" className="button small" disabled={busy} onClick={() => void run(() => treasury.decide(o.id, 'accept'), 'Accepted.')}>Accept</button>
                     <button type="button" className="button small secondary" disabled={busy} onClick={() => void run(() => treasury.decide(o.id, 'decline'), 'Declined.')}>Decline</button>
                   </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {offersFromMe.length > 0 && (
+        <section className="panel treasury-offers" aria-label="Your offers">
+          <h2>Your offers, waiting for an answer</h2>
+          <ul>
+            {offersFromMe.map((o) => {
+              const item = t.items.find((i) => i.id === o.item_id);
+              return (
+                <li key={o.id}>
+                  <span>{o.quantity > 1 ? `${o.quantity} × ` : ''}<strong>{item?.name ?? 'an item'}</strong> from {nameOfHolder(o.from_holder)} to {nameOfHolder(o.to_holder)}</span>
+                  <button type="button" className="button small secondary" disabled={busy} onClick={() => void run(() => treasury.decide(o.id, 'cancel'), 'Offer withdrawn.')}>Withdraw</button>
                 </li>
               );
             })}
@@ -165,7 +194,7 @@ function HolderView({ t, holder, characterId, title, access, isDm, run, busy, pa
         <div className="treasury-tools">
           <CoinTools holder={holder} ensure={ensure} access={access} isStash={!characterId} stashId={stashId} party={party}
             characterId={characterId} run={run} busy={busy} />
-          <AddItem ensure={ensure} isDm={isDm} run={run} busy={busy} />
+          <AddItem ensure={ensure} isDm={isDm} run={run} busy={busy} pages={t.pages} />
         </div>
       )}
 
@@ -324,16 +353,19 @@ function CoinTools({ holder, ensure, access, isStash, stashId, party, characterI
 
 // ---------- adding and editing items ----------
 
-const blankItem = { name: '', category: 'gear' as Category, rarity: 'mundane' as Rarity, quantity: '1', description: '', attunement: 'none' as Item['attunement'], srd_key: '' };
+const blankItem = { name: '', category: 'gear' as Category, rarity: 'mundane' as Rarity, quantity: '1', description: '', attunement: 'none' as Item['attunement'], srd_key: '', article_id: '' };
 
-function AddItem({ ensure, isDm, run, busy }: { ensure(): Promise<string>; isDm: boolean; run: Run; busy: boolean }) {
+function AddItem({ ensure, isDm, run, busy, pages }: { ensure(): Promise<string>; isDm: boolean; run: Run; busy: boolean; pages: Treasury['pages'] }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(blankItem);
   const [secret, setSecret] = useState<SecretDraft | null>(null);
-  const suggestions = f.srd_key ? [] : searchSrd(f.name, 8);
+  const suggestions = f.srd_key || f.article_id ? [] : searchSrd(f.name, 8);
+  const words = f.name.toLowerCase().split(/\s+/).filter(Boolean);
+  const wikiItems = f.srd_key || f.article_id || !words.length ? []
+    : [...pages.values()].filter((p) => p.type === 'item' && p.status === 'published' && p.visibility === 'players' && words.every((w) => p.title.toLowerCase().includes(w))).slice(0, 5);
 
   function pick(s: SrdItem) {
-    setF({ ...f, name: s.name, category: s.category, rarity: s.rarity, description: s.facts, attunement: s.attunement ? 'required' : 'none', srd_key: s.key });
+    setF({ ...f, name: s.name, category: s.category, rarity: s.rarity, description: s.facts, attunement: s.attunement ? 'required' : 'none', srd_key: s.key, article_id: '' });
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -341,7 +373,7 @@ function AddItem({ ensure, isDm, run, busy }: { ensure(): Promise<string>; isDm:
     if (!f.name.trim() || !Number.isInteger(qty) || qty < 1) return;
     const ok = await run(async () => treasury.addItem(await ensure(), {
       name: f.name.trim(), category: f.category, rarity: f.rarity, quantity: qty, description: f.description,
-      attunement: f.attunement, srd_key: f.srd_key || null,
+      attunement: f.attunement, srd_key: f.srd_key || null, article_id: f.article_id || null,
     }, secret ? secretPayload(secret) : null), `${f.name} added.`);
     if (ok) { setF(blankItem); setSecret(null); setOpen(false); }
   }
@@ -352,12 +384,18 @@ function AddItem({ ensure, isDm, run, busy }: { ensure(): Promise<string>; isDm:
       <form className="treasury-form" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
           <label>Name
-            <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, srd_key: '' })} required maxLength={120} autoComplete="off"
+            <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, srd_key: '', article_id: '' })} required maxLength={120} autoComplete="off"
               aria-describedby="srd-suggestions" />
           </label>
           <label>How many
             <input inputMode="numeric" value={f.quantity} onChange={(e) => setF({ ...f, quantity: e.target.value.replace(/[^0-9]/g, '') })} required />
           </label>
+          {wikiItems.length > 0 && (
+            <div className="treasury-suggest" aria-label="Item pages in the wiki">
+              {wikiItems.map((p) => <button key={p.id} type="button" className="chip" onClick={() => setF({ ...f, name: p.title, article_id: p.id, srd_key: '' })}>📜 {p.title}</button>)}
+            </div>
+          )}
+          {f.article_id && <p className="span-2 muted">Linked to the wiki page “{pages.get(f.article_id)?.title}”.</p>}
           {suggestions.length > 0 && (
             <div id="srd-suggestions" className="treasury-suggest" aria-label="From the rules">
               {suggestions.map((s) => <button key={s.key} type="button" className="chip" onClick={() => pick(s)}>{s.name}</button>)}
@@ -391,14 +429,14 @@ function AddItem({ ensure, isDm, run, busy }: { ensure(): Promise<string>; isDm:
   );
 }
 
-interface SecretDraft { true_name: string; dm_description: string; properties: { text: string; curse: boolean; revealed: boolean }[]; true_attunement: '' | 'none' | 'required'; true_rarity: '' | Exclude<Rarity, 'unknown'> }
-const emptySecret = (): SecretDraft => ({ true_name: '', dm_description: '', properties: [{ text: '', curse: false, revealed: false }], true_attunement: '', true_rarity: '' });
+interface SecretDraft { name_revealed: boolean; hidden_article_id: string | null; true_name: string; dm_description: string; properties: { text: string; curse: boolean; revealed: boolean }[]; true_attunement: '' | 'none' | 'required'; true_rarity: '' | Exclude<Rarity, 'unknown'> }
+const emptySecret = (): SecretDraft => ({ name_revealed: false, hidden_article_id: null, true_name: '', dm_description: '', properties: [{ text: '', curse: false, revealed: false }], true_attunement: '', true_rarity: '' });
 const secretPayload = (s: SecretDraft): Partial<ItemSecret> => ({
-  true_name: s.true_name, dm_description: s.dm_description, properties: s.properties.filter((p) => p.text.trim()),
+  name_revealed: s.name_revealed, hidden_article_id: s.hidden_article_id, true_name: s.true_name, dm_description: s.dm_description, properties: s.properties.filter((p) => p.text.trim()),
   true_attunement: s.true_attunement || null, true_rarity: s.true_rarity || null,
 });
 const secretDraft = (s: ItemSecret): SecretDraft => ({
-  true_name: s.true_name, dm_description: s.dm_description, properties: s.properties.length ? s.properties : [{ text: '', curse: false, revealed: false }],
+  name_revealed: s.name_revealed, hidden_article_id: s.hidden_article_id, true_name: s.true_name, dm_description: s.dm_description, properties: s.properties.length ? s.properties : [{ text: '', curse: false, revealed: false }],
   true_attunement: s.true_attunement ?? '', true_rarity: s.true_rarity ?? '',
 });
 
@@ -447,6 +485,7 @@ function ItemRow({ item, t, access, isDm, run, busy, party, characterId }: {
   const [offerTo, setOfferTo] = useState('');
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
+  const [fix, setFix] = useState('');
   const [edit, setEdit] = useState({ name: item.name, description: item.description, category: item.category, rarity: item.rarity });
   const secret = t.secrets.get(item.id);
   const [secretEdit, setSecretEdit] = useState<SecretDraft | null>(secret ? secretDraft(secret) : null);
@@ -457,6 +496,19 @@ function ItemRow({ item, t, access, isDm, run, busy, party, characterId }: {
   const myChars = party.filter((p) => isDm || t.controlled.has(p.id));
   const label = `${item.quantity > 1 ? `${item.quantity} × ` : ''}${item.name}`;
   const editable = isDm || (item.identification === 'identified' && !secret);
+  const page = item.article_id ? t.pages.get(item.article_id) : undefined;
+  // The edit and correction forms start from the item as it is now (a reveal may have changed it).
+  function openEdit() {
+    if (mode === 'edit') { setMode(''); return; }
+    setEdit({ name: item.name, description: item.description, category: item.category, rarity: item.rarity });
+    setSecretEdit(secret ? secretDraft(secret) : null);
+    setMode('edit');
+  }
+  function openAdjust() {
+    if (mode === 'adjust') { setMode(''); return; }
+    setFix(String(item.quantity)); setReason('');
+    setMode('adjust');
+  }
 
   const take = async (characterTo: string) =>
     run(async () => treasury.moveItem(item.id, item.holder_id, await treasury.holder(characterTo), n), `${item.name} taken.`);
@@ -476,13 +528,14 @@ function ItemRow({ item, t, access, isDm, run, busy, party, characterId }: {
       {open && (
         <div className="treasury-item-body">
           {item.description && <p>{item.description}</p>}
+          {page && <p><Link to={`/wiki/${page.slug}`}>Read about it in the wiki →</Link></p>}
           {item.known_properties.length > 0 && <ul className="treasury-props">{item.known_properties.map((p, k) => <li key={k} className={p.startsWith('Curse: ') ? 'is-curse' : ''}>{p}</li>)}</ul>}
           {item.attunement === 'required' && <p className="muted">Requires attunement.</p>}
           {item.attunement === 'unknown' && <p className="muted">Whether it needs attunement is not yet known.</p>}
           {isDm && secret && <RevealPanel item={item} secret={secret} run={run} busy={busy} />}
 
           {access !== 'read' && (
-            <div className="treasury-row-actions">
+            <div className="treasury-row-actions" role="group" aria-label={`Actions for ${item.name}`}>
               {item.quantity > 1 && (
                 <label className="treasury-qty">How many <input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ''))} aria-label={`How many of ${item.name}`} /> <span className="muted">of {item.quantity}</span></label>
               )}
@@ -499,8 +552,8 @@ function ItemRow({ item, t, access, isDm, run, busy, party, characterId }: {
                 <button key={c.id} type="button" className="button small" disabled={busy} onClick={() => void take(c.id)}>Take for {c.title}</button>
               ))}
               {(own || canTake) && <button type="button" className="button small secondary" disabled={busy} onClick={() => { if (window.confirm(`Throw away ${n} × ${item.name}? This is recorded in the history.`)) void run(() => treasury.removeItem(item.id, n, 'discard'), 'Discarded.'); }}>Discard</button>}
-              {(own && editable) && <button type="button" className={mode === 'edit' ? 'button small' : 'button small secondary'} onClick={() => setMode(mode === 'edit' ? '' : 'edit')}>Edit</button>}
-              {isDm && <button type="button" className={mode === 'adjust' ? 'button small' : 'button small secondary'} onClick={() => setMode(mode === 'adjust' ? '' : 'adjust')}>Correct</button>}
+              {(own && editable) && <button type="button" className={mode === 'edit' ? 'button small' : 'button small secondary'} onClick={openEdit}>Edit</button>}
+              {isDm && <button type="button" className={mode === 'adjust' ? 'button small' : 'button small secondary'} onClick={openAdjust}>Correct</button>}
             </div>
           )}
 
@@ -534,11 +587,11 @@ function ItemRow({ item, t, access, isDm, run, busy, party, characterId }: {
             </form>
           )}
           {mode === 'adjust' && (
-            <form className="treasury-form dm-only" onSubmit={(e) => { e.preventDefault(); void run(() => treasury.adjustItem(item.id, Number(qty), reason), 'Corrected.').then((ok) => ok && setMode('')); }}>
+            <form className="treasury-form dm-only" onSubmit={(e) => { e.preventDefault(); void run(() => treasury.adjustItem(item.id, Number(fix), reason), 'Corrected.').then((ok) => ok && setMode('')); }}>
               <div className="treasury-inline">
-                <label>Set the quantity to <input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ''))} aria-label="New quantity" /></label>
+                <label>Set the quantity to <input inputMode="numeric" value={fix} onChange={(e) => setFix(e.target.value.replace(/[^0-9]/g, ''))} aria-label="New quantity" required /></label>
                 <input placeholder="Reason (recorded)" value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={500} aria-label="Reason" />
-                <button type="submit" className="button small danger" disabled={busy || !reason.trim()}>Correct</button>
+                <button type="submit" className="button small danger" disabled={busy || !reason.trim() || fix === '' || Number(fix) === item.quantity}>Correct</button>
               </div>
               <p className="muted">0 removes the item. The change and the reason are kept in the history.</p>
             </form>
@@ -577,6 +630,7 @@ function LootTab({ t, isDm, run, busy, canClaim }: { t: Treasury; isDm: boolean;
     return listSessions();
   }, [isDm]);
   const [session, setSession] = useState('');
+  const [note, setNote] = useState('');
   const open = t.bundles.filter((b) => !b.closed_at && (isDm || b.released_at));
   const closed = t.bundles.filter((b) => b.closed_at);
   const party = t.characters.filter((c) => c.is_party_member);
@@ -585,7 +639,7 @@ function LootTab({ t, isDm, run, busy, canClaim }: { t: Treasury; isDm: boolean;
       {isDm && (
         <form className="panel treasury-form" onSubmit={(e) => {
           e.preventDefault();
-          void run(() => treasury.saveBundle({ title, session_article_id: session || null }), 'Loot bundle created.').then((ok) => ok && setTitle(''));
+          void run(() => treasury.saveBundle({ title, note, session_article_id: session || null }), 'Loot bundle created.').then((ok) => { if (ok) { setTitle(''); setNote(''); setSession(''); } });
         }}>
           <h2>New loot bundle <span className="badge badge-dm">DM</span></h2>
           <p className="muted">Fill it, then release it: players see it only after that. Nothing is handed out until they claim it or you assign it.</p>
@@ -597,6 +651,9 @@ function LootTab({ t, isDm, run, busy, canClaim }: { t: Treasury; isDm: boolean;
             </select>
             <button type="submit" className="button small" disabled={busy || !title.trim()}>Create</button>
           </div>
+          <label>Note for the players (optional)
+            <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
+          </label>
         </form>
       )}
       {open.length === 0 && <p className="treasury-empty">No loot is waiting to be claimed.</p>}
@@ -628,10 +685,13 @@ function BundleView({ b, t, isDm, run, busy, canClaim, party }: { b: Bundle; t: 
         <Purse purse={purse} />
       </div>
       {b.note && <p>{b.note}</p>}
+      {b.session_article_id && t.pages.get(b.session_article_id) && (
+        <p className="muted">From <Link to={`/wiki/${t.pages.get(b.session_article_id)!.slug}`}>{t.pages.get(b.session_article_id)!.title}</Link></p>
+      )}
       {isDm && holder && (
         <div className="treasury-tools">
           <CoinTools holder={holder} ensure={async () => holder.id} access="dm" isStash={false} stashId={t.stashId} party={party} characterId={null} run={run} busy={busy} />
-          <AddItem ensure={async () => holder.id} isDm run={run} busy={busy} />
+          <AddItem ensure={async () => holder.id} isDm run={run} busy={busy} pages={t.pages} />
         </div>
       )}
       {items.length === 0 && !hasCoins && <p className="muted">Empty.</p>}
