@@ -556,7 +556,7 @@ function RevealPanel({ item, secret, run, busy }: { item: Item; secret: ItemSecr
   return (
     <div className="dm-only treasury-reveal">
       <p><span className="badge badge-dm">DM only</span> {nameHidden && <>Truly: <strong>{secret.true_name}</strong>. </>}{secret.dm_description}</p>
-      {hidden.length > 0 && <ul className="treasury-props">{hidden.map((p) => <li key={p.k} className={p.curse ? 'is-curse' : ''}>{p.curse ? 'Curse: ' : ''}{p.text} <button type="button" className="button small secondary" disabled={busy} onClick={() => void run(() => treasury.reveal(item.id, 'property', p.k), 'Revealed.')}>Reveal</button></li>)}</ul>}
+      {hidden.length > 0 && <ul className="treasury-props">{hidden.map((p) => <li key={p.k} className={p.curse ? 'is-curse' : ''}>{p.curse ? 'Curse: ' : ''}{p.text} <button type="button" className="button small secondary" aria-label={`Reveal: ${p.text.slice(0, 60)}`} disabled={busy} onClick={() => void run(() => treasury.reveal(item.id, 'property', p.k), 'Revealed.')}>Reveal</button></li>)}</ul>}
       <p className="treasury-row-actions">
         {nameHidden && <button type="button" className="button small secondary" disabled={busy} onClick={() => void run(() => treasury.reveal(item.id, 'name'), 'Name revealed.')}>Reveal the name</button>}
         {secret.true_attunement && <button type="button" className="button small secondary" disabled={busy} onClick={() => void run(() => treasury.reveal(item.id, 'attunement'), 'Attunement revealed.')}>Reveal attunement</button>}
@@ -737,7 +737,7 @@ function PlayerLinks({ t, run, busy }: { t: Treasury; run: Run; busy: boolean })
   return (
     <details className="panel dm-only treasury-links">
       <summary><strong>Who manages which character</strong> <span className="badge badge-dm">DM</span></summary>
-      <p className="muted">A player changes only the inventories of the characters linked to their account. Shared access-code devices can only read.</p>
+      <p className="muted">A player changes only the inventories of the characters linked to their account; everything else they can only read.</p>
       {players.error && <p className="form-error">{players.error}</p>}
       <table className="treasury-table">
         <thead><tr><th scope="col">Character</th>{(players.data ?? []).map((p) => <th key={p.user_id} scope="col">{p.display_name}</th>)}</tr></thead>

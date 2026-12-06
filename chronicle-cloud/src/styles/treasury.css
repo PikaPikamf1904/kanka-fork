@@ -108,3 +108,11 @@
   .coin-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .treasury-row-actions .button { flex: 1 1 auto; }
 }
+
+/* Inputs outside .form-grid match the archive's form fields. */
+.treasury input:not([type='checkbox']):not([type='radio']), .treasury select, .treasury textarea {
+  min-height: 40px; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--text); font: inherit; font-family: var(--font-ui); box-sizing: border-box; max-width: 100%;
+}
+.treasury input:focus-visible, .treasury select:focus-visible, .treasury textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+.treasury-filter select { flex: 0 1 12rem; }
