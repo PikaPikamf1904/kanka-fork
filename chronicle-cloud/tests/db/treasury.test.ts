@@ -47,9 +47,21 @@ const coins = (sub: Sub, from: string | null, to: string | null, c: Record<strin
 const purse = async (h: string) => (await admin<{ cp: string; sp: string; ep: string; gp: string; pp: string }>('select cp, sp, ep, gp, pp from public.inv_holders where id = $1', [h])).rows[0]!;
 const items = async (h: string) => (await admin<{ id: string; name: string; quantity: number }>('select id, name, quantity from public.inv_items where holder_id = $1 order by name', [h])).rows;
 
+/** Test-only reset. History refuses TRUNCATE, so the local superuser bypasses its triggers here. */
+async function wipeTreasury() {
+  const c = await pool.connect();
+  try {
+    await c.query(`begin; set local session_replication_role = replica;
+      truncate public.inv_ledger, public.inv_offers, public.inv_items, public.inv_holders, public.inv_bundles, public.character_controllers cascade;
+      commit`);
+  } finally {
+    c.release();
+  }
+}
+
 beforeEach(async () => {
   await resetFixtures();
-  await admin('truncate public.inv_ledger, public.inv_offers, public.inv_items, public.inv_holders, public.inv_bundles, public.character_controllers cascade');
+  await wipeTreasury();
   await admin(`insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
                values ('00000000-0000-0000-0000-000000000000', $1, 'authenticated', 'authenticated', 'p2@test.chronicle.invalid', now(), now())
                on conflict (id) do nothing`, [P2]);
@@ -62,7 +74,7 @@ beforeEach(async () => {
   await ok(ids.dm, 'select public.inv_set_controller($1, $2, true)', [CH2, P2]);
 });
 afterAll(async () => {
-  await admin('truncate public.inv_ledger, public.inv_offers, public.inv_items, public.inv_holders, public.inv_bundles, public.character_controllers cascade');
+  await wipeTreasury();
   await pool.end();
 });
 
@@ -358,6 +370,61 @@ describe('History', () => {
     expect(rows.map((r) => r.action)).toEqual(['grant']);
     await expect(admin("update public.inv_ledger set note = 'x'")).rejects.toThrow(/append-only/);
     await expect(admin('delete from public.inv_ledger')).rejects.toThrow(/append-only/);
+    await expect(admin('truncate public.inv_ledger')).rejects.toThrow(/append-only/);
+  });
+
+  it('no website role or the service key can write, rewrite or erase history directly', async () => {
+    const h1 = await holder(ids.player, CH1);
+    await coins(ids.dm, null, h1, { gp: 5 });
+    for (const who of [ids.player, ids.dm]) {
+      expect((await run(who, "update public.inv_ledger set note = 'x'")).error?.message).toMatch(/permission denied/);
+      expect((await run(who, 'delete from public.inv_ledger')).error?.message).toMatch(/permission denied/);
+      expect((await run(who, "insert into public.inv_ledger (action) values ('grant')")).error?.message).toMatch(/permission denied/);
+      expect((await run(who, 'truncate public.inv_ledger')).error?.message).toMatch(/permission denied/);
+    }
+    const asService = async (sql: string) => {
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('set local role service_role');
+        await c.query(sql);
+        await c.query('commit');
+        return undefined;
+      } catch (e) {
+        await c.query('rollback');
+        return (e as Error).message;
+      } finally {
+        c.release();
+      }
+    };
+    expect(await asService("update public.inv_ledger set note = 'x'")).toMatch(/permission denied/);
+    expect(await asService('delete from public.inv_ledger')).toMatch(/permission denied/);
+    expect(await asService('truncate public.inv_ledger')).toMatch(/permission denied/);
+    expect((await admin<{ n: number }>('select count(*)::int as n from public.inv_ledger')).rows[0]!.n).toBe(1);
+  });
+
+  it('history touching a hidden character is hidden from players, even when written before it was hidden', async () => {
+    const h1 = await holder(ids.player, CH1);
+    const hidden = await holder(ids.dm, CH_HIDDEN);
+    await coins(ids.dm, null, hidden, { gp: 3 });
+    await coins(ids.dm, null, h1, { gp: 2 });
+    const seen = async () => JSON.stringify((await as('player', 'select * from public.inv_ledger')).rows);
+    expect(await seen()).not.toContain(SECRET);
+    expect(await seen()).toContain('Hero One');
+    // A character the players could see, hidden later: its older history disappears for players too.
+    await coins(ids.dm, h1, null, { gp: 1 });
+    await admin("update public.articles set visibility = 'dm', title = $2 where id = $1", [CH1, `Hero One ${SECRET}`]);
+    expect((await as('player', 'select * from public.inv_ledger where from_holder = $1 or to_holder = $1', [h1])).rows).toEqual([]);
+    expect((await as('dm', 'select count(*)::int as n from public.inv_ledger')).rows[0]).toEqual({ n: 3 });
+  });
+
+  it('a player cannot send coins to a hidden or non-party character; a missing purse is refused', async () => {
+    const h1 = await holder(ids.player, CH1);
+    const hidden = await holder(ids.dm, CH_HIDDEN);
+    await coins(ids.dm, null, h1, { gp: 5 });
+    expect((await coins(ids.player, h1, hidden, { gp: 1 })).error?.message).toBe('FORBIDDEN');
+    expect(await purse(h1)).toMatchObject({ gp: '5' });
+    expect((await run(ids.dm, "select public.inv_adjust($1, null, null, $2::jsonb, false, 'test', $3)", [randomUUID(), '{"gp":1}', randomUUID()])).error?.message).toBe('NOT_FOUND');
   });
 
   it('the DM reverses a mistaken grant once, with a reason; players cannot', async () => {

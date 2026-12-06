@@ -17,8 +17,11 @@
 --   attunement and hidden library link live in inv_item_secrets, which only the DM can read. The
 --   player-visible row holds only what has been revealed. Revealing copies the chosen text into the
 --   player-visible row; nothing about unrevealed properties (not even how many) is visible.
--- * History is append-only (a trigger refuses UPDATE and DELETE). A mistake is fixed by a new
---   "correct" entry that reverses it, or a DM adjustment with a reason.
+-- * History is append-only: triggers refuse UPDATE, DELETE and TRUNCATE for every role, and no
+--   website role may write to it except through these functions. A mistake is fixed by a new
+--   "correct" entry that reverses it, or a DM adjustment with a reason. Limit: the database owner
+--   (the Supabase dashboard's SQL editor, or a superuser) can still disable or drop the triggers or
+--   the table; that is not preventable inside the database and is recorded in Postgres's own logs.
 -- * Nothing here feeds search, the graph, mentions or the export.
 --
 -- Rollback (local only):
@@ -164,6 +167,10 @@ $$;
 drop trigger if exists inv_ledger_append_only on public.inv_ledger;
 create trigger inv_ledger_append_only before update or delete on public.inv_ledger
   for each row execute function private.inv_ledger_append_only();
+-- TRUNCATE skips row triggers, so it gets its own.
+drop trigger if exists inv_ledger_no_truncate on public.inv_ledger;
+create trigger inv_ledger_no_truncate before truncate on public.inv_ledger
+  for each statement execute function private.inv_ledger_append_only();
 
 -------------------------------------------------------------------------------
 -- Privileges and row-level security (reads only; every write is a function below)
@@ -182,11 +189,28 @@ grant select on public.character_controllers, public.inv_bundles, public.inv_hol
   public.inv_item_secrets, public.inv_ledger, public.inv_offers to authenticated;
 grant all on public.character_controllers, public.inv_bundles, public.inv_holders, public.inv_items,
   public.inv_item_secrets, public.inv_ledger, public.inv_offers to service_role;
+revoke update, delete, truncate on public.inv_ledger from service_role;
 
 -- A website reader who is a member (assistants never read the Treasury).
 create or replace function private.inv_reader()
 returns boolean language sql stable security definer set search_path = ''
 as $$ select private.is_member() and not private.is_oauth_request(); $$;
+
+-- Is this holder secret from players right now: a character whose page players cannot read, or a
+-- loot bundle not yet released? History rows that touch one are hidden from players, even rows
+-- written while it was visible (a character hidden later).
+create or replace function private.inv_holder_hidden(p_holder uuid)
+returns boolean language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select case h.kind
+      when 'character' then not exists (select 1 from public.articles a where a.id = h.character_id
+                                        and private.player_visible(a.visibility, a.status))
+      when 'bundle' then coalesce((select b.released_at is null from public.inv_bundles b where b.id = h.bundle_id), true)
+      else false end
+    from public.inv_holders h where h.id = p_holder), false);
+$$;
+revoke all on function private.inv_holder_hidden(uuid) from public, anon;
+grant execute on function private.inv_holder_hidden(uuid) to authenticated;
 
 drop policy if exists controllers_read on public.character_controllers;
 create policy controllers_read on public.character_controllers for select to authenticated
@@ -215,7 +239,8 @@ create policy item_secrets_dm on public.inv_item_secrets for select to authentic
 
 drop policy if exists ledger_read on public.inv_ledger;
 create policy ledger_read on public.inv_ledger for select to authenticated
-  using ((select private.inv_reader()) and ((select private.is_dm()) or not dm_only));
+  using ((select private.inv_reader()) and ((select private.is_dm())
+         or (not dm_only and not private.inv_holder_hidden(from_holder) and not private.inv_holder_hidden(to_holder))));
 
 drop policy if exists offers_read on public.inv_offers;
 create policy offers_read on public.inv_offers for select to authenticated
@@ -276,13 +301,10 @@ as $$
   from public.inv_holders h where h.id = p_holder;
 $$;
 
--- An unreleased loot bundle is the DM's secret: history touching it is DM-only.
+-- An unreleased loot bundle or a hidden character is the DM's secret: history touching it is DM-only.
 create or replace function private.inv_secret_holder(p_holder uuid)
 returns boolean language sql stable security definer set search_path = ''
-as $$
-  select coalesce((select b.released_at is null from public.inv_holders h join public.inv_bundles b on b.id = h.bundle_id
-                   where h.id = p_holder), false);
-$$;
+as $$ select private.inv_holder_hidden(p_holder); $$;
 
 create or replace function private.inv_actor_name()
 returns text language sql stable security definer set search_path = ''
@@ -396,6 +418,7 @@ declare
   h public.inv_holders;
 begin
   select * into h from public.inv_holders where id = p_holder for update;
+  if not found then perform private.fail('NOT_FOUND', 'No such purse.'); end if;
   if p_sign < 0 and (h.cp < v[1] or h.sp < v[2] or h.ep < v[3] or h.gp < v[4] or h.pp < v[5]) then
     perform private.fail('CONFLICT', 'Not enough coins in ' || coalesce(private.inv_label(p_holder), 'that purse') || '.');
   end if;
@@ -794,7 +817,12 @@ begin
     v_action := case when p_from is null then 'grant' when p_to is null then 'adjust' when v_to_kind = 'character' then 'assign' else 'return' end;
   elsif v_from = 'own' then
     v_action := case when p_to is null then 'spend' when v_to_kind = 'stash' then 'deposit' when v_to_kind = 'character' then 'give' end;
-    if v_action is null or (v_to_kind = 'stash' and v_to <> 'shared') then perform private.fail('FORBIDDEN', 'You cannot send coins there.'); end if;
+    if v_action is null or (v_to_kind = 'stash' and v_to <> 'shared')
+       or (v_to_kind = 'character' and not exists (
+         select 1 from public.inv_holders h join public.articles a on a.id = h.character_id
+         where h.id = p_to and a.is_party_member and private.player_visible(a.visibility, a.status))) then
+      perform private.fail('FORBIDDEN', 'You cannot send coins there.');
+    end if;
   elsif v_from = 'shared' and v_from_kind = 'stash' and v_to = 'own' then
     v_action := 'take';
   elsif v_from = 'shared' and v_from_kind = 'bundle' and (v_to = 'own' or (v_to_kind = 'stash' and v_to = 'shared')) then
@@ -860,13 +888,14 @@ declare
   v_char uuid;
   v_to uuid;
   v_first boolean := true;
-  v_out jsonb := '[]';
+  v_tos uuid[];
 begin
   perform private.inv_require_writer();
   if private.inv_seen(p_request) then return jsonb_build_object('repeated', true); end if;
   v_access := private.inv_access(p_from);
   if v_access not in ('shared', 'dm') then perform private.fail('FORBIDDEN', 'You cannot share out these coins.'); end if;
-  select * into h from public.inv_holders where id = p_from for update;
+  select * into h from public.inv_holders where id = p_from;
+  if not found then perform private.fail('NOT_FOUND', 'No such purse.'); end if;
   if h.kind = 'character' then perform private.fail('VALIDATION_FAILED', 'Share coins from the party stash or a loot bundle.'); end if;
   select count(distinct c) into v_n from unnest(p_characters) c;
   if v_n < 1 or v_n <> cardinality(p_characters) then perform private.fail('VALIDATION_FAILED', 'Choose the characters to share with, each once.'); end if;
@@ -874,6 +903,10 @@ begin
       select 1 from public.articles a where a.id = c and a.type = 'character' and a.is_party_member)) then
     perform private.fail('VALIDATION_FAILED', 'Coins can be shared only between party members.');
   end if;
+  -- Lock every purse involved in one fixed order, as transfers do, so they cannot deadlock.
+  select array_agg(private.inv_holder_of(c)) into v_tos from unnest(p_characters) c;
+  perform 1 from public.inv_holders where id = any (v_tos || p_from) order by id for update;
+  select * into h from public.inv_holders where id = p_from;
   v_each := array[h.cp / v_n, h.sp / v_n, h.ep / v_n, h.gp / v_n, h.pp / v_n];
   if v_each[1] + v_each[2] + v_each[3] + v_each[4] + v_each[5] = 0 then
     perform private.fail('CONFLICT', 'There are not enough coins to share between ' || v_n || '.');

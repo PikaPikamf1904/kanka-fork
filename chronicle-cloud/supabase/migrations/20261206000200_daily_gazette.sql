@@ -9,7 +9,9 @@
 --    whose time has come, through the same guards and triggers. A story printed late is still dated
 --    by its scheduled time (private.set_published_at), so a 5:45 story always reads 5:45.
 --    The visitor-triggered release stays as a fallback; both are idempotent. Where pg_cron is not
---    available (the local test stack) the job is simply not created.
+--    available (the local test stack) the job is simply not created. If the job misses runs (an
+--    outage), the next run prints every overdue story, each dated by its own scheduled time. A story
+--    a guard refuses is skipped with a warning and retried every minute; the others still print.
 -- 2. A morning time for the Gazette: campaign_settings.gazette_time, wall-clock time in the
 --    campaign's time zone (default 05:45; the campaign zone is America/Phoenix, so 12:45 UTC).
 -- 3. news_schedule_daily: the DM schedules chosen approved stories on consecutive mornings in one
@@ -37,20 +39,28 @@ create or replace function private.release_due_stories_job()
 returns integer language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_n integer;
+  v_id uuid;
+  v_n integer := 0;
 begin
-  with due as (
+  -- Oldest first. Rows another run is printing right now are skipped (that run prints them), so the
+  -- minute job and a visitor's release never print a story twice.
+  for v_id in
     select a.id from public.articles a
     where a.type::text = 'news' and a.status = 'draft' and a.publish_at is not null and a.publish_at <= now()
       and exists (select 1 from public.news_stories s where s.article_id = a.id and s.review_state = 'approved')
     order by a.publish_at
     for update of a skip locked
-  ), done as (
-    update public.articles a set status = 'published', visibility = 'players'
-    from due where a.id = due.id
-    returning a.id
-  )
-  select count(*) into v_n from done;
+  loop
+    -- Each story in its own subtransaction: one that a guard refuses stays unprinted (and is tried
+    -- again next minute) without holding back the others.
+    begin
+      update public.articles set status = 'published', visibility = 'players'
+      where id = v_id and status = 'draft';
+      if found then v_n := v_n + 1; end if;
+    exception when others then
+      raise warning 'Gazette story % was not printed: %', v_id, sqlerrm;
+    end;
+  end loop;
   return v_n;
 end;
 $$;

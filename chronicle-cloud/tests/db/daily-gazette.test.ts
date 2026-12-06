@@ -139,6 +139,74 @@ describe('Release by the database clock', () => {
     expect(await playerTitles()).toEqual([]);
   });
 
+  it('after missed runs (an outage), the next run prints every overdue story once, each dated by its own morning', async () => {
+    const ids3 = [await approved('late-1'), await approved('late-2'), await approved('late-3')];
+    for (const [i, id] of ids3.entries()) {
+      await dm('select public.news_schedule($1, $2::timestamptz)', [id, new Date(Date.now() + 60_000).toISOString()]);
+      await admin(`update public.articles set publish_at = private.gazette_instant(((now() at time zone 'America/Phoenix')::date - $2::int), '05:45') where id = $1`, [id, 3 - i]);
+    }
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(3);
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(0);
+    const r = await admin<{ published_at: Date }>('select published_at from public.articles where id = any($1::uuid[]) order by published_at', [ids3]);
+    const times = r.rows.map((x) => x.published_at.toISOString());
+    expect(new Set(times).size).toBe(3);
+    for (const t of times) expect(t.endsWith('T12:45:00.000Z')).toBe(true);
+  });
+
+  it('two runs at the same moment (the minute job and a visitor) print a story exactly once', async () => {
+    const a = await approved('race');
+    await dm('select public.news_schedule($1, $2::timestamptz)', [a, new Date(Date.now() + 60_000).toISOString()]);
+    await admin("update public.articles set publish_at = now() - interval '1 second' where id = $1", [a]);
+    const first = await pool.connect();
+    try {
+      await first.query('begin');
+      expect((await first.query('select private.release_due_stories_job() as n')).rows[0].n).toBe(1);
+      // While the first run has not committed, a second run skips the story instead of printing it again.
+      expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(0);
+      await first.query('commit');
+    } finally {
+      first.release();
+    }
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(0);
+    expect(await playerTitles()).toEqual(['DAILYTITLE race']);
+  });
+
+  it('an empty queue prints nothing and changes nothing', async () => {
+    const before = await admin<{ n: number }>("select count(*)::int as n from public.articles where status = 'published'");
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(0);
+    expect((await admin<{ n: number }>("select count(*)::int as n from public.articles where status = 'published'")).rows[0]!.n).toBe(before.rows[0]!.n);
+  });
+
+  it('a story that cannot be printed is retried later and does not hold back the others', async () => {
+    const bad = await approved('refused');
+    const good = await approved('fine');
+    for (const id of [bad, good]) {
+      await dm('select public.news_schedule($1, $2::timestamptz)', [id, new Date(Date.now() + 60_000).toISOString()]);
+      await admin("update public.articles set publish_at = now() - interval '1 second' where id = $1", [id]);
+    }
+    await admin(`create or replace function public.test_refuse_print() returns trigger language plpgsql as $f$
+      begin if new.slug = 'refused' and new.status = 'published' then raise exception 'refused for the test'; end if; return new; end $f$`);
+    await admin('create trigger test_refuse_print before update on public.articles for each row execute function public.test_refuse_print()');
+    try {
+      expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(1);
+      expect(await playerTitles()).toEqual(['DAILYTITLE fine']);
+    } finally {
+      await admin('drop trigger test_refuse_print on public.articles');
+      await admin('drop function public.test_refuse_print()');
+    }
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(1);
+    expect(await playerTitles()).toEqual(['DAILYTITLE fine', 'DAILYTITLE refused']);
+  });
+
+  it('an unapproved draft with a time set is never printed, even when the time passes', async () => {
+    const id = (await dm<{ r: { id: string } }>('select public.save_news_story($1::jsonb) as r', [JSON.stringify(story('unapproved'))])).r.id;
+    await admin("update public.articles set publish_at = now() - interval '1 minute' where id = $1", [id]);
+    expect((await admin<{ n: number }>('select private.release_due_stories_job() as n')).rows[0]!.n).toBe(0);
+    expect(await playerTitles()).toEqual([]);
+    const search = await as('player', "select id from public.articles where search_tsv @@ plainto_tsquery('english', 'DAILYBODY')");
+    expect(search.rows).toEqual([]);
+  });
+
   it('nobody signed in can call the job directly', async () => {
     const r = await as('player', 'select private.release_due_stories_job()');
     expect(r.error?.code).toBe('42501');
