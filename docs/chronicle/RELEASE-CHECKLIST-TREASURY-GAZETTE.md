@@ -35,9 +35,9 @@ must come first. Merging #49 before #50 keeps each production deployment to one 
 - [ ] Follow `BACKUP-RESTORE-CHECKLIST.md` sections 1 and 2. At minimum: a schema and data dump of `public`
       and `private`, the migration list, and the row counts of `articles`, `news_stories`,
       `news_proposals`, `campaign_members` and `campaign_settings`.
-- [ ] Check which Supabase plan the project is on (Dashboard → Settings → Billing / Database → Backups).
-      Do not assume a daily backup exists. If none does, a manual dump taken from the owner's computer
-      (`supabase db dump`) is the only restore point, so take it.
+- [ ] The project is on the Supabase **Free plan** (checked 2026-12-06). Free projects have no backups the
+      owner can download, so a manual dump taken from the owner's computer (`supabase db dump`, schema and
+      data) is the only restore point. Take it, and store it privately outside the repository.
 - [ ] Record the time, and the commit currently deployed on Cloudflare Pages.
 
 ## 3. Apply the migrations
@@ -46,8 +46,13 @@ must come first. Merging #49 before #50 keeps each production deployment to one 
       `gazette_time` and `cron.job` entries do not exist yet. (Checked read-only on 2026-12-06: true, and
       `pg_cron` 1.6.4 is available but not installed.)
 - [ ] Apply `20261206000100_treasury.sql`, then `20261206000200_daily_gazette.sql`, one at a time, through the
-      same route as the earlier Chronicle migrations (the Supabase SQL editor or the project's migration
-      tool). Each runs in its own transaction; if one fails, it rolls back completely.
+      route that also records migration history: the one the 40 earlier Chronicle migrations used (Supabase's
+      apply-migration tool, with the names `treasury` and `daily_gazette`). The
+      dashboard SQL editor runs the SQL but records no history. Each file runs in its own transaction; if one
+      fails, it rolls back completely.
+- [ ] Afterwards: `select count(*) from supabase_migrations.schema_migrations;` gives 42 (40 before), and
+      `select name from supabase_migrations.schema_migrations order by version desc limit 2;` gives
+      `daily_gazette`, `treasury`.
 - [ ] **Do not use `supabase db push`.** Production recorded earlier migrations under different version
       numbers than the file names in this repository (for example `mentions` is `20261201200829` there and
       `20261128000100_mentions.sql` here), so `db push` would try to apply all 42 files again.
@@ -78,8 +83,9 @@ where jobid = (select jobid from cron.job where jobname = 'chronicle-release-due
 group by status;
 ```
 
-If `cron.job` is empty and the migration printed "pg_cron could not be enabled": enable pg_cron under
-Dashboard → Integrations → Cron, then run the two `cron.schedule(...)` statements from the migration once.
+If `cron.job` is missing (the `cron` schema does not exist) or empty, pg_cron was not enabled: the migration
+only prints a notice in that case, which the tool may not show. Enable pg_cron under Dashboard → Integrations
+→ Cron, then run the two `cron.schedule(...)` statements from the migration once and repeat the checks.
 
 ## 5. After the website deploys
 
@@ -106,8 +112,8 @@ Run on the integration branch (base + PR #49 + PR #50 with review fixes):
 | Lint | `npm run -s lint` | pass |
 | Types | `npx tsc -b` | pass |
 | Unit | `npm test` | 400 passed, 3 skipped |
-| Database (with pg_cron running) | `npm run -s test:db` | see the PR for the current count |
-| Browser | `bash scripts/e2e-local.sh --trace off` | see the PR for the current count |
+| Database (with pg_cron running) | `npm run -s test:db` | 475 passed (40 files) |
+| Browser | `bash scripts/e2e-local.sh --trace off` | 158 passed |
 | Build | `npm run -s build` | pass; main bundle 60.29 kB gzip, Treasury chunk 12.73 kB gzip |
 
 `pg_cron` on the hosted project has not been exercised: it is verified on a local PostgreSQL with pg_cron
@@ -136,6 +142,11 @@ configured by hand. Section 4's last query is the first proof on production.
 - Restoring the backup from section 2 is the last resort, and loses anything written after it.
 
 ## 9. Known limits
+
+- **Free plan pausing**: Supabase pauses a Free project after about a week of low user activity, and warns the
+  owner by email first. A paused project runs no cron jobs, so no story prints until it is resumed. Whether
+  the minute job itself counts as activity is not documented; assume it does not. Regular visits by players
+  keep it active; the paid plan removes pausing.
 
 - History immutability stops application users and the service key; the database owner can still disable the
   triggers (see "How far history is protected" in `TREASURY-AND-DAILY-GAZETTE.md`).
