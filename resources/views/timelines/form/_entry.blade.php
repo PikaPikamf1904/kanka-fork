@@ -1,8 +1,0 @@
-<?php /** @var \App\Models\Timeline $model */ ?>
-@include('cruds.fields.type', ['base' => \App\Models\Timeline::class, 'trans' => 'timelines'])
-
-@include('cruds.fields.parent')
-
-@include('cruds.fields.entry2')
-
-@include('cruds.fields.tags')
