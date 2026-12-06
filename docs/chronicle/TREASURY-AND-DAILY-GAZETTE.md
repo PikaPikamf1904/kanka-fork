@@ -17,14 +17,18 @@ What it does:
   remainder stays in the stash). Balances can never go below zero.
 - **Party stash**: deposit, take, return. Any linked player may use it.
 - **Trades**: "Offer to…" another character. Their player accepts or declines; the item moves only on
-  acceptance, in one transaction. An offer lapses if the item has moved meanwhile.
-- **Loot** (DM): a bundle is created hidden, filled with items and coins, optionally linked to a session
-  journal, then released. Players claim items or coins; the DM can also move things directly. Closing can
+  acceptance, in one transaction. The giver can withdraw a waiting offer. An offer lapses if the item has
+  moved meanwhile.
+- **Loot** (DM): a bundle is created hidden, with an optional note for the players, filled with items and
+  coins, optionally linked to a session journal (shown on the bundle), then released. Players claim items or coins; the DM can also move things directly. Closing can
   send the leftovers to the stash. Nothing is handed out automatically.
 - **Identification** (DM): an item can carry secret details (true name, true rarity, true attunement, a DM
   description, hidden properties and curses). Secrets live in a separate DM-only table; players see only the
   public name and description. Revealing a property, the name, the rarity or the attunement copies just that
   into the public item. The item shows Unidentified / Partly identified until everything is revealed.
+- **Item pages**: typing a name suggests the wiki's player-visible item pages; choosing one links the
+  inventory entry to that page ("Read about it in the wiki") instead of copying its text. A hidden page can
+  only be linked from the DM-only secret details.
 - **Item catalog**: suggestions from the D&D 2024 SRD 5.2 (names, categories, rarities and one line of rules
   facts; no prices). The CC-BY-4.0 attribution is shown whenever an SRD item is used. Custom items are free text.
 - **History**: every change is appended to a ledger that cannot be edited or deleted, even by the database
@@ -32,6 +36,9 @@ What it does:
 - **Who manages which character** (DM): links player accounts to characters. Players change only the
   inventories of their linked characters; everything else they can read. Assistants (OAuth/MCP) cannot read
   or change the Treasury.
+
+The page refreshes when a tab is chosen and when the window regains focus, so changes made on another
+device appear without reloading.
 
 Out of scope by design: shops, crafting, encumbrance, loadouts, a combat tracker, character sheets,
 notifications, extra dashboards.
