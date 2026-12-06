@@ -10,6 +10,7 @@ import { Infobox } from '../components/Infobox.tsx';
 import { LocationChips } from '../components/LocationChips.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
+import { CharacterBelongings } from '../components/CharacterBelongings.tsx';
 import { breadcrumbTrail } from '../lib/breadcrumbs.ts';
 import { SaveButton } from '../components/SaveButton.tsx';
 import { StatusRibbon } from '../components/StatusRibbon.tsx';
@@ -288,6 +289,7 @@ export function CharacterProfile({ v, isDm, from }: ViewProps) {
               </ol>
             </section>
           )}
+          {isParty && <CharacterBelongings characterId={v.id} />}
           <Backlinks items={others} title="Also appears in" />
           <Footer v={v} isDm={isDm} />
         </div>
