@@ -1,5 +1,6 @@
 // How each kind of page reads. One shared vocabulary (sections, connections, footer), three
 // treatments: the encyclopedia page, the character profile and the session journal.
+import { lazy, Suspense } from 'react';
 import { Link } from 'react-router';
 import { StatusBadge, VisibilityBadge } from '../components/Badges.tsx';
 import { Crest } from '../components/Crest.tsx';
@@ -10,7 +11,6 @@ import { Infobox } from '../components/Infobox.tsx';
 import { LocationChips } from '../components/LocationChips.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
-import { CharacterBelongings } from '../components/CharacterBelongings.tsx';
 import { breadcrumbTrail } from '../lib/breadcrumbs.ts';
 import { SaveButton } from '../components/SaveButton.tsx';
 import { StatusRibbon } from '../components/StatusRibbon.tsx';
@@ -26,6 +26,9 @@ import { relationKindFrom, relationLabel, TEMPLATES } from '../lib/templates.ts'
 import type { ArticleRef, ArticleType } from '../lib/types.ts';
 import { useLoad } from '../lib/useLoad.ts';
 import type { ViewModel } from './ArticlePage.tsx';
+
+// Loaded only on party characters' pages, so the Treasury code stays out of every other page.
+const CharacterBelongings = lazy(() => import('../components/CharacterBelongings.tsx').then((m) => ({ default: m.CharacterBelongings })));
 
 interface ViewProps { v: ViewModel; isDm: boolean; from: string | null }
 
@@ -289,7 +292,7 @@ export function CharacterProfile({ v, isDm, from }: ViewProps) {
               </ol>
             </section>
           )}
-          {isParty && <CharacterBelongings characterId={v.id} />}
+          {isParty && <Suspense fallback={null}><CharacterBelongings characterId={v.id} /></Suspense>}
           <Backlinks items={others} title="Also appears in" />
           <Footer v={v} isDm={isDm} />
         </div>
