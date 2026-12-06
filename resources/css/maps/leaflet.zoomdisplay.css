@@ -1,8 +1,0 @@
-.leaflet-control-zoom-display {
-    background-color: hsl(var(--b3)/1);
-    display: block;
-    text-align: center;
-    text-decoration: none;
-    color: hsl(var(--bc)/1);
-    padding: 0.15rem 0.35rem;
-}

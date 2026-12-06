@@ -1,9 +1,0 @@
-@include('cruds.fields.type', ['base' => \App\Models\Map::class, 'trans' => 'maps'])
-
-@include('cruds.fields.parent')
-
-@include('cruds.fields.location')
-
-@include('cruds.fields.entry2')
-
-@include('cruds.fields.tags')

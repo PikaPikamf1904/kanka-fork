@@ -1,7 +1,0 @@
-@include('cruds.fields.type', ['base' => \App\Models\Note::class, 'trans' => 'notes'])
-
-@include('cruds.fields.parent')
-
-@include('cruds.fields.entry2')
-
-@include('cruds.fields.tags')
