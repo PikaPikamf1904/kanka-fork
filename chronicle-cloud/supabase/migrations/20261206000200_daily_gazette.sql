@@ -21,7 +21,7 @@
 -- 5. schedule_news_proposals accepts up to 40 proposals at once (a month of stories).
 --
 -- Rollback (local only):
---   select cron.unschedule('chronicle-release-due-stories');  -- where pg_cron exists
+--   select cron.unschedule('chronicle-release-due-stories'); select cron.unschedule('chronicle-prune-cron-history');  -- where pg_cron exists
 --   drop function if exists public.news_schedule_daily(uuid[], date, text), public.news_reorder_schedule(uuid[]),
 --     private.gazette_instant(date, text), private.release_due_stories_job();
 --   alter table public.campaign_settings drop column if exists gazette_time;
@@ -86,8 +86,14 @@ begin
   if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
     begin
       create extension if not exists pg_cron with schema pg_catalog;
+      -- As Supabase documents for enabling pg_cron.
+      grant usage on schema cron to postgres;
+      grant all privileges on all tables in schema cron to postgres;
       -- cron.schedule with a name replaces an existing job of that name, so this is safe to re-run.
       execute $job$ select cron.schedule('chronicle-release-due-stories', '* * * * *', 'select private.release_due_stories_job()') $job$;
+      -- pg_cron keeps a row per run forever (about 1,440 a day here): keep one week of run history.
+      execute $job$ select cron.schedule('chronicle-prune-cron-history', '17 10 * * *',
+        $q$delete from cron.job_run_details where end_time < now() - interval '7 days'$q$) $job$;
     exception when insufficient_privilege or undefined_file or object_not_in_prerequisite_state then
       -- Only where the extension cannot be created by this role (a plain local PostgreSQL): the
       -- hosted project allows it. Check afterwards with: select jobname, schedule from cron.job;

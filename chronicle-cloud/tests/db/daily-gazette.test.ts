@@ -220,6 +220,8 @@ describe('Release by the database clock', () => {
     }
     const cron = await admin<{ n: number }>("select count(*)::int as n from cron.job where jobname = 'chronicle-release-due-stories' and active");
     expect(cron.rows[0]!.n).toBe(1);
+    const prune = await admin<{ n: number }>("select count(*)::int as n from cron.job where jobname = 'chronicle-prune-cron-history' and active");
+    expect(prune.rows[0]!.n).toBe(1);
     const a = await approved('by-itself');
     await dm('select public.news_schedule($1, $2::timestamptz)', [a, new Date(Date.now() + 60_000).toISOString()]);
     await admin("update public.articles set publish_at = now() - interval '1 second' where id = $1", [a]);

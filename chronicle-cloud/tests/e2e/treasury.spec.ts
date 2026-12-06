@@ -12,10 +12,11 @@ const CURSE = 'ZZSECRETCURSE binds the wearer';
 const NAME = `Treasurer ${Date.now() % 1_000_000}`;
 
 async function clean() {
-  // History refuses TRUNCATE; this disposable test database bypasses its triggers to reset.
-  await db(`begin; set local session_replication_role = replica;
+  // History refuses TRUNCATE. On this disposable test database the table owner switches that trigger off
+  // for the reset only, inside one transaction.
+  await db(`begin; alter table public.inv_ledger disable trigger inv_ledger_no_truncate;
     truncate public.inv_ledger, public.inv_offers, public.inv_item_secrets, public.inv_items, public.inv_holders, public.inv_bundles, public.character_controllers cascade;
-    commit`);
+    alter table public.inv_ledger enable trigger inv_ledger_no_truncate; commit`);
   await db('delete from public.articles where slug = any($1)', [[ASH, BIRCH]]);
 }
 test.beforeEach(async () => {

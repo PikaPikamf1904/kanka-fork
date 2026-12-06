@@ -31,8 +31,10 @@ What it does:
   only be linked from the DM-only secret details.
 - **Item catalog**: suggestions from the D&D 2024 SRD 5.2 (names, categories, rarities and one line of rules
   facts; no prices). The CC-BY-4.0 attribution is shown whenever an SRD item is used. Custom items are free text.
-- **History**: every change is appended to a ledger that cannot be edited or deleted, even by the database
-  owner. The DM fixes mistakes with **Reverse…** (with a recorded reason) or **Correct** (set a quantity).
+- **History**: every change is appended to a ledger. The DM fixes mistakes with **Reverse…** (with a
+  recorded reason) or **Correct** (set a quantity); nobody edits or deletes an entry. Entries that touch a
+  hidden character or an unreleased loot bundle are shown only to the DM, including entries written before
+  the character was hidden. See "How far history is protected" below for the exact limits.
 - **Who manages which character** (DM): links player accounts to characters. Players change only the
   inventories of their linked characters; everything else they can read. Assistants (OAuth/MCP) cannot read
   or change the Treasury.
@@ -53,6 +55,22 @@ Tables: `character_controllers`, `inv_bundles`, `inv_holders`, `inv_items`, `inv
 `inv_set_controller`, `inv_holder`, `inv_players`). Each change takes a request ID, so a retried click is
 applied once. Concurrent claims of the same item are serialised; only one succeeds.
 
+### How far history is protected
+
+| Who | Can add entries | Can change or delete entries |
+|---|---|---|
+| Players and the DM on the website | Only through the Treasury functions, which check who they are | No: no table privilege, and triggers refuse UPDATE, DELETE and TRUNCATE |
+| Assistants (OAuth / MCP) | No | No |
+| The service key (server code) | Yes (table privilege kept for maintenance scripts) | No: UPDATE, DELETE and TRUNCATE privileges are revoked, and the triggers refuse them |
+| The database owner (`postgres`: the Supabase SQL editor, migrations) | Yes | Not by an ordinary statement (the triggers refuse it), but the owner can disable or drop the triggers or the table |
+| A superuser / Supabase platform staff | Yes | Yes |
+
+Database-level immutability therefore stops every application user and every server key, and stops the owner
+from rewriting history by accident. It cannot stop someone who holds the owner's dashboard login: anything the
+owner can do, they can undo. The protections for that are outside the database: keep dashboard access to
+the owner, use multi-factor sign-in on the Supabase account, and keep the dated backups the release checklist
+requires, against which a tampered ledger can be compared.
+
 ## The daily Gazette
 
 An approved story can be scheduled for a morning; the database prints it at that time on its own.
@@ -61,6 +79,16 @@ An approved story can be scheduled for a morning; the database prints it at that
   `private.release_due_stories_job()` every minute. It prints approved, scheduled stories whose time has
   passed, through the same rules as before. A story printed a minute late is still dated by its scheduled
   time. The old "release when someone opens Chronicle" path stays as a fallback; both are idempotent.
+  - **Late runs**: if runs are missed (an outage), the next run prints every overdue story once, each dated
+    by its own morning.
+  - **Two runs at once** (the minute job and a visitor): rows being printed are locked and skipped by the
+    other run, so a story is never printed twice.
+  - **Retries**: each story prints in its own subtransaction. One that a database guard refuses stays
+    unprinted, is logged as a warning (`cron.job_run_details`), and is tried again every minute; the others
+    still print.
+  - **Empty queue**: the job prints nothing and changes nothing; the DM desk shows a notice.
+  - **History of runs**: a second job (`chronicle-prune-cron-history`, daily) keeps one week of
+    `cron.job_run_details`, which pg_cron would otherwise keep forever.
 - **Morning time**: `campaign_settings.gazette_time`, default `05:45`, read in the campaign time zone
   (America/Phoenix has no daylight saving, so always 12:45 UTC). The DM changes it on the news desk.
 - **News desk → Daily editions**: how many stories are scheduled and through which date, mornings with no
@@ -85,6 +113,9 @@ limit 40).
 
 ## Deploying (needs the DM's explicit approval of this release)
 
+The full, ordered checklist with backups, verification queries and rollback is
+`docs/chronicle/RELEASE-CHECKLIST-TREASURY-GAZETTE.md`. In short:
+
 1. Apply `20261206000100_treasury.sql`, then `20261206000200_daily_gazette.sql`, to the hosted project.
 2. Check the job exists: `select jobname, schedule, active from cron.job;` should list
    `chronicle-release-due-stories`, `* * * * *`, active. If the migration printed "pg_cron could not be
@@ -99,7 +130,7 @@ Treasury entirely, drop its tables.
 
 ## Tests
 
-- Database: `tests/db/treasury.test.ts` (21), `tests/db/daily-gazette.test.ts` (11, including a real
+- Database: `tests/db/treasury.test.ts` (30), `tests/db/daily-gazette.test.ts` (16, including a real
   `pg_cron` run where the extension is installed), `tests/db/gazette-batch.test.ts`.
 - Unit: `src/lib/treasury.test.ts`, `src/lib/gazetteQueue.test.ts`, `src/lib/gazettePackage.test.ts`.
 - Browser: `tests/e2e/treasury.spec.ts`, `tests/e2e/daily-gazette.spec.ts` (both check that no API
