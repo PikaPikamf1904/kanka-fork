@@ -169,7 +169,7 @@ Run on the integration branch (base + PR #49 + PR #50 with review fixes):
 | Unit | `npm test` | 400 passed, 3 skipped |
 | Database (with pg_cron running) | `npm run -s test:db` | 475 passed (40 files) |
 | Browser | `bash scripts/e2e-local.sh --trace off` | 159 passed (3 Treasury tests, one new for the dashboard) |
-| Build | `npm run -s build` | pass; main bundle 60.30 kB gzip, Treasury chunk 18.36 kB gzip (+6.08 kB CSS) |
+| Build | `npm run -s build` | pass; main bundle 60.29 kB gzip, Treasury chunk 18.39 kB gzip (+6.11 kB CSS) |
 
 `pg_cron` on the hosted project has not been exercised: it is verified on a local PostgreSQL with pg_cron
 configured by hand. Section 4's last query is the first proof on production.
