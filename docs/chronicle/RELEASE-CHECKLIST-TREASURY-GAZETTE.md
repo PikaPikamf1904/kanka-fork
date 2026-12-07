@@ -143,8 +143,11 @@ only prints a notice in that case, which the tool may not show. Enable pg_cron u
 
 - [ ] As the DM: Treasury opens; **Who manages which character** lists the players; link each player to their
       character. Do not add invented possessions or balances.
-- [ ] As a player (a real account or a test one): only their own character can be changed; the stash and
-      history open; no DM-only item details appear.
+- [ ] As the DM: the dashboard shows a column per character and **Party stash**, the catalogue and the
+      **Activity Log** bar; on a phone, **DM Dashboard** / **Player View** switch views.
+- [ ] As a player (a real account or a test one): only the player panel appears (no catalogue, DM columns or
+      account links); only their own character can be changed; **Party Loot** and recent changes open; no
+      DM-only item details appear.
 - [ ] News desk → **Daily editions** shows 05:45 and America/Phoenix, and "0 scheduled".
 - [ ] The home page shows the latest printed story's date.
 

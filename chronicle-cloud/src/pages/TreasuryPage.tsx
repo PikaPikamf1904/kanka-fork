@@ -150,9 +150,9 @@ export function TreasuryPage() {
         <span className="ls-badge">Treasury</span>
         <h1 className="ls-top-title">The Treasury</h1>
         <span className="ls-top-spacer" />
-        <Link className="ls-btn ls-btn-outline" to="/">↩ Back to the wiki</Link>
+        <Link className="ls-btn ls-btn-outline" to="/"><span aria-hidden="true">↩</span> <span className="ls-long">Back to the wiki</span><span className="ls-short">Wiki</span></Link>
         <button type="button" className="ls-btn ls-btn-primary" aria-expanded={activity} onClick={() => { setActivity(!activity); data.reload(); }}>
-          {activity ? 'Close the history' : 'Open the history'}
+          <span className="ls-long">{activity ? 'Close the history' : 'Open the history'}</span><span className="ls-short">History</span>
         </button>
       </header>
       <p className="visually-hidden" role="status" aria-live="polite">{announce}</p>
@@ -576,8 +576,8 @@ function PlayerView({ t, isDm, party, ordered, viewing, pvTab, choose, run, busy
     <aside className="ls-pv" aria-label="Player view">
       {isDm && (
         <div className="ls-pv-note">
-          <strong>Player View</strong>
-          <p>This is what your players see on their own devices. A player changes only the characters linked to their account; everyone else only reads.</p>
+          <strong>As the players see it</strong>
+          <p>Players get only this panel, on their own phones and computers. Each changes only the characters linked to their account and reads the rest.</p>
         </div>
       )}
       {!isDm && !canUseShared && <p className="ls-pv-note"><span>You are reading: ask the DM to link your account to your character to manage it.</span></p>}

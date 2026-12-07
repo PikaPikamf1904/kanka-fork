@@ -4,9 +4,22 @@ Two features added together on `claude/chronicle-treasury-gazette`. Neither need
 
 ## The Treasury (`/treasury`)
 
-One page, linked once in the sidebar. Tabs: each character the reader manages (the DM sees every party
-character), **Party stash**, **Loot**, the other party characters (read-only), and **History**. Party
-character pages get a short **Belongings** section linking back to the Treasury.
+One page, linked once in the sidebar. It fills the window with its own dark dashboard (it ignores the
+site theme and reading-size settings). Party character pages get a short **Belongings** section linking
+back to the Treasury.
+
+- **DM dashboard**: a column per party character plus **Party stash** (coins, Equipped/Inventory, item
+  tiles grouped by kind, purse worth); a tool rail (custom item, loot drop, coins, players, history,
+  show/hide the player panel); a catalogue with **Items** (SRD search and filters, "Give" to the selected
+  character), **Coins** (award coins) and **Loot drops**; and an **Activity Log** bar for the history.
+  Choosing a tile opens the item's sheet with its actions. Below 1200 px wide the DM switches between
+  **DM Dashboard** and **Player View**.
+- **Player view**: the only panel players get. Their character (or the one chosen with "Choose a
+  character"), a coin button, offers, **Your Loot** / **Party Loot** / **Ground** (released loot),
+  Equipped/Inventory, item tiles and recent changes. Players see no catalogue, DM columns or account links.
+
+The visual layout and labels follow the Loot Stash demo as a reference; no logos, artwork or code from it
+were reused.
 
 What it does:
 
@@ -39,7 +52,7 @@ What it does:
   inventories of their linked characters; everything else they can read. Assistants (OAuth/MCP) cannot read
   or change the Treasury.
 
-The page refreshes when a tab is chosen and when the window regains focus, so changes made on another
+The page refreshes when a view or tab is chosen and when the window regains focus, so changes made on another
 device appear without reloading.
 
 Out of scope by design: shops, crafting, encumbrance, loadouts, a combat tracker, character sheets,

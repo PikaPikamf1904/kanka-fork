@@ -30,6 +30,7 @@
 .ls button { font-family: inherit; color: inherit; }
 .ls-boot { margin: auto; color: var(--ls-muted); font-size: 14px; }
 .ls-top-spacer { flex: 1 1 auto; }
+.ls-short { display: none; }
 .ls-muted { color: var(--ls-muted); }
 .ls-pad { padding: 8px 16px; }
 
@@ -319,6 +320,8 @@
 }
 @media (max-width: 700px) {
   .ls-top-title { display: none; }
+  .ls-long { display: none; }
+  .ls-short { display: inline; }
   .ls-btn { padding: 0 10px; font-size: 13px; }
   .ls-columns { display: none; }
   .ls-catalog { flex: 1 1 auto; }
