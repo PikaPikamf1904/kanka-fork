@@ -13,7 +13,7 @@ Never put a credential, a database URL, a key or a project identifier in this fi
 | PR #49: remove the Kanka application | repository only | none at runtime (the Pages build root is `chronicle-cloud/`, which #49 does not touch) |
 | `20261206000100_treasury.sql` | database | 7 new tables, functions and policies; changes no existing table |
 | `20261206000200_daily_gazette.sql` | database | new column `campaign_settings.gazette_time`, enables `pg_cron` with 2 jobs, replaces `release_due_stories()` (same signature), raises the batch limit to 40 |
-| PR #50: Treasury and daily Gazette UI | website | needs both migrations first |
+| PR #50: Treasury and daily Gazette UI | website | needs both migrations first. The Treasury is a full-window dashboard (party columns, rules catalogue, award coins, player view, activity log); no backend change from the reviewed migrations |
 
 Both migrations are **additive**: the website currently in production keeps working on the migrated
 database, so the database can be migrated first and the website deployed afterwards.
@@ -32,6 +32,10 @@ must come first. Merging #49 before #50 keeps each production deployment to one 
 
 ## 2. Before anything: backup
 
+Record each step in a private release record (date, time, who, result). Stop at the first failure and go to
+section 8.
+
+
 - [ ] Follow `BACKUP-RESTORE-CHECKLIST.md` sections 1 and 2. At minimum: a schema and data dump of `public`
       and `private`, the migration list, and the row counts of `articles`, `news_stories`,
       `news_proposals`, `campaign_members` and `campaign_settings`.
@@ -39,6 +43,9 @@ must come first. Merging #49 before #50 keeps each production deployment to one 
       owner can download, so a manual dump taken from the owner's computer (`supabase db dump`, schema and
       data) is the only restore point. Take it, and store it privately outside the repository.
 - [ ] Record the time, and the commit currently deployed on Cloudflare Pages.
+- [ ] Check the dump before going on: it is not empty, it contains `create table public.articles`, and the row
+      counts recorded above match `grep -c` of the matching `COPY` blocks closely enough to trust it. A dump that
+      was never opened is not a backup.
 
 ## 3. Apply the migrations
 
@@ -83,6 +90,51 @@ where jobid = (select jobid from cron.job where jobname = 'chronicle-release-due
 group by status;
 ```
 
+### 4a. Proof that the jobs actually run on the hosted project (not just that they are registered)
+
+A row in `cron.job` only proves registration. Execution is proved by `cron.job_run_details`, which pg_cron
+writes after every run. Take two readings at least three minutes apart:
+
+```sql
+select count(*) as runs, max(start_time) as last_start,
+       count(*) filter (where status = 'succeeded') as ok,
+       count(*) filter (where status <> 'succeeded') as not_ok
+from cron.job_run_details
+where jobid = (select jobid from cron.job where jobname = 'chronicle-release-due-stories');
+
+select status, return_message, start_time, end_time - start_time as took
+from cron.job_run_details
+where jobid = (select jobid from cron.job where jobname = 'chronicle-release-due-stories')
+order by start_time desc limit 5;
+```
+
+- [ ] `runs` grew by about one per minute between the two readings, `last_start` is within the last two
+      minutes, `not_ok` is 0, and each recent row says `succeeded` (`return_message` is `1 row`).
+- [ ] If any row says `failed`, read its `return_message`; the job is safe to leave running (it changes nothing
+      while no approved story is due), but do not schedule stories until it succeeds.
+- [ ] The next day, after 10:17 UTC: the prune job has one `succeeded` row
+      (`... where jobid = (select jobid from cron.job where jobname = 'chronicle-prune-cron-history')`).
+- [ ] The first real printing is the final proof. When the DM has approved and scheduled the first story, check
+      the next morning, after 12:45 UTC (05:45 in Phoenix):
+
+  ```sql
+  select a.title, a.status, a.visibility, a.published_at, a.publish_at
+  from public.articles a where a.type::text = 'news' and a.publish_at::date = current_date;
+  select status, start_time from cron.job_run_details
+  where jobid = (select jobid from cron.job where jobname = 'chronicle-release-due-stories')
+    and start_time between date_trunc('day', now()) + interval '12 hours 44 minutes'
+                       and date_trunc('day', now()) + interval '12 hours 47 minutes'
+  order by start_time;
+  ```
+
+  The story is `published`, `players`, with `published_at` = `publish_at` = 12:45 UTC, and the 12:45 run
+  `succeeded`, before any player opened the site. (If a player visited between 12:45 and the job, the visitor
+  release may have printed it first; the date is the same either way. To prove the job alone, check with the
+  database logs that no signed-in request arrived between 12:45:00 and the 12:45 run.)
+
+No synthetic story is published on production for this proof: every story printed there is a real one the DM
+approved.
+
 If `cron.job` is missing (the `cron` schema does not exist) or empty, pg_cron was not enabled: the migration
 only prints a notice in that case, which the tool may not show. Enable pg_cron under Dashboard → Integrations
 → Cron, then run the two `cron.schedule(...)` statements from the migration once and repeat the checks.
@@ -113,8 +165,8 @@ Run on the integration branch (base + PR #49 + PR #50 with review fixes):
 | Types | `npx tsc -b` | pass |
 | Unit | `npm test` | 400 passed, 3 skipped |
 | Database (with pg_cron running) | `npm run -s test:db` | 475 passed (40 files) |
-| Browser | `bash scripts/e2e-local.sh --trace off` | 158 passed |
-| Build | `npm run -s build` | pass; main bundle 60.29 kB gzip, Treasury chunk 12.73 kB gzip |
+| Browser | `bash scripts/e2e-local.sh --trace off` | 159 passed (3 Treasury tests, one new for the dashboard) |
+| Build | `npm run -s build` | pass; main bundle 60.30 kB gzip, Treasury chunk 18.36 kB gzip (+6.08 kB CSS) |
 
 `pg_cron` on the hosted project has not been exercised: it is verified on a local PostgreSQL with pg_cron
 configured by hand. Section 4's last query is the first proof on production.
@@ -143,10 +195,7 @@ configured by hand. Section 4's last query is the first proof on production.
 
 ## 9. Known limits
 
-- **Free plan pausing**: Supabase pauses a Free project after about a week of low user activity, and warns the
-  owner by email first. A paused project runs no cron jobs, so no story prints until it is resumed. Whether
-  the minute job itself counts as activity is not documented; assume it does not. Regular visits by players
-  keep it active; the paid plan removes pausing.
+- **Free plan pausing**: see section 10.
 
 - History immutability stops application users and the service key; the database owner can still disable the
   triggers (see "How far history is protected" in `TREASURY-AND-DAILY-GAZETTE.md`).
@@ -156,3 +205,38 @@ configured by hand. Section 4's last query is the first proof on production.
 - Opposite operations on the same purses at the same moment (the DM closing a bundle to the stash while a
   player claims from it) can make Postgres cancel one of them with a deadlock error; nothing is half-applied,
   and the player retries. Transfers and sharing out lock purses in a fixed order and cannot deadlock each other.
+
+## 10. Free plan pausing and the morning Gazette
+
+What Supabase documents (guide "Project Pausing", read 2026-12-07):
+
+- A Free project is paused when it has not had enough **user database activity** over the past 7 days.
+  "Typically a few user requests to the database each day over the previous week is enough."
+- The owner gets a warning email roughly **one week before** the pause, and a second email when it happens.
+  After the warning, visiting the project in the Supabase dashboard, or real requests from the application,
+  prevent the pause.
+- A paused project can be resumed from the dashboard for **90 days**, with its data and settings.
+- Only a paid plan is exempt. The Free plan has no setting that turns pausing off.
+
+What that means here:
+
+- A paused project runs nothing, so no story prints while it is paused. pg_cron's own minute job is not
+  documented as "user activity"; do not count on it keeping the project awake.
+- Nothing is lost. On resume, the next minute's run prints every overdue approved story, each dated by its own
+  05:45 (tested: "outage catch-up" in `tests/db/daily-gazette.test.ts`). Readers see several mornings appear at
+  once.
+
+The plan (no cost, no artificial traffic):
+
+1. **Real use is the protection.** Each player who opens Chronicle makes real requests; a daily paper is a
+   reason to open it. While the party plays and reads, the project stays active.
+2. **The warning email is the safety net.** Make sure the Supabase account's email reaches the DM's inbox
+   (not spam). On a warning, the DM opens Chronicle or the Supabase dashboard; both are the remedies Supabase
+   itself lists. This is a person reacting to a notice, not an automated keep-alive.
+3. **If it pauses anyway**, the DM resumes it in the dashboard (within 90 days) and checks section 4a's queries;
+   the overdue stories print on their own.
+4. **Not used**: scheduled pings from GitHub Actions, uptime monitors or any other robot whose only purpose is
+   to look active. They work around the Free plan's rule rather than within it.
+5. **If pausing becomes a real problem** (for example a long break between sessions), the documented fix is a
+   paid plan. That is a cost decision for the DM and is not part of this release.
+
