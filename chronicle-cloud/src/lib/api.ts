@@ -244,10 +244,14 @@ export interface NewsProposal {
 }
 const PROPOSAL_COLUMNS = 'id, title, subtitle, summary, body, section, reliability, reporter, dateline, in_world_date, based_on, warnings, created_at, created_via';
 export async function listNewsProposals(): Promise<NewsProposal[]> {
-  const ask = (cols: string) => supabase.from('news_proposals').select(cols).eq('status', 'pending').order('created_at', { ascending: true }).limit(50);
-  let { data, error } = await ask(`${PROPOSAL_COLUMNS}, suggested_publish_at`);
+  // Stories imported together share one created_at: their suggested times keep the package's order.
+  const ask = (cols: string, byTime: boolean) => {
+    const q = supabase.from('news_proposals').select(cols).eq('status', 'pending').order('created_at', { ascending: true });
+    return (byTime ? q.order('suggested_publish_at', { ascending: true, nullsFirst: false }) : q).order('title').limit(50);
+  };
+  let { data, error } = await ask(`${PROPOSAL_COLUMNS}, suggested_publish_at`, true);
   // Before migration 20261127000100 there is no suggested time: read the rest.
-  if (error && (error.code === '42703' || error.code === 'PGRST204')) ({ data, error } = await ask(PROPOSAL_COLUMNS));
+  if (error && (error.code === '42703' || error.code === 'PGRST204')) ({ data, error } = await ask(PROPOSAL_COLUMNS, false));
   // Before migration 20261116000200 the table does not exist: there are simply no proposals.
   if (error) return error.code === '42P01' || error.code === 'PGRST205' ? [] : Promise.reject(new Error(error.message));
   return (data as unknown as NewsProposal[]).map((p) => ({ ...p, suggested_publish_at: p.suggested_publish_at ?? null }));
@@ -262,6 +266,8 @@ export async function listGazetteHeadlines(): Promise<string[]> {
 }
 export interface ImportedStory {
   title: string; subtitle: string; body: string; section: NewsSection; reliability: NewsReliability; reporter: string; suggested_publish_at: string | null;
+  /** DM-only: wiki pages the story draws on, and private notes (never copied into the story). */
+  based_on?: string[]; warnings?: string[];
 }
 /**
  * The DM imports stories from a Gazette package: they become waiting proposals (one statement, all or
@@ -334,6 +340,30 @@ export async function listScheduled(): Promise<Map<string, string>> {
 export async function scheduleStory(articleId: string, at: Date | null, version?: number): Promise<void> {
   const { error } = await supabase.rpc('news_schedule', { p_article: articleId, p_at: at ? at.toISOString() : null, p_expected_version: version === undefined ? null : `v${version}` });
   if (error) throw toChronicleError(error);
+}
+
+/** DM, website only: put approved stories on consecutive mornings from `start` (YYYY-MM-DD, campaign zone), skipping taken mornings. */
+export async function scheduleDaily(articleIds: string[], start: string): Promise<{ article_id: string; publish_at: string; date: string }[]> {
+  const { data, error } = await supabase.rpc('news_schedule_daily', { p_articles: articleIds, p_start: start });
+  if (error) throw toChronicleError(error);
+  return data as never;
+}
+
+/** DM, website only: give already scheduled stories the same set of times in a new order. */
+export async function reorderSchedule(articleIds: string[]): Promise<void> {
+  const { error } = await supabase.rpc('news_reorder_schedule', { p_articles: articleIds });
+  if (error) throw toChronicleError(error);
+}
+
+/** The Gazette's morning time, "HH:MM" in the campaign zone ('05:45' before the migration). */
+export async function getGazetteTime(): Promise<string> {
+  const { data, error } = await supabase.from('campaign_settings').select('gazette_time').maybeSingle();
+  const t = (data as { gazette_time?: string } | null)?.gazette_time;
+  return !error && t && /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '05:45';
+}
+/** DM: set the Gazette's morning time. */
+export async function setGazetteTime(time: string): Promise<void> {
+  must(await supabase.from('campaign_settings').update({ gazette_time: time }).eq('id', true).select('title'));
 }
 
 /** The campaign's time zone (IANA name); 'UTC' until the DM sets one or before the migration. */

@@ -14,7 +14,7 @@ import { MarkdownField } from '../components/images/MarkdownField.tsx';
 import { Markdown } from '../components/Markdown.tsx';
 import { useMediaUrl } from '../components/MediaImage.tsx';
 import {
-  acceptNewsProposal, articlesBySlugs, dismissNewsProposal, getCampaignZone, getNewsStory, listLetters, listNews, listNewsIndex, importGazetteStories, listGazetteHeadlines, listNewsPending, listNewsProposals, listPrintedNews, listScheduled, listUnprintedNews, newsTransition, releaseDueStories, saveNewsStory, scheduleNewsProposals,
+  acceptNewsProposal, articlesBySlugs, dismissNewsProposal, getCampaignZone, getGazetteTime, getNewsStory, listLetters, listNews, listNewsIndex, importGazetteStories, listGazetteHeadlines, listNewsPending, listNewsProposals, listPrintedNews, listScheduled, listUnprintedNews, newsTransition, releaseDueStories, saveNewsStory, scheduleNewsProposals,
   type NewsAction, type NewsDetails, type NewsDraft, type NewsProposal, type NewsStory,
 } from '../lib/api.ts';
 import { ChronicleError } from '../lib/changeSetTypes.ts';
@@ -29,7 +29,9 @@ import { useLoad } from '../lib/useLoad.ts';
 import { useUnsavedGuard } from '../lib/useUnsavedGuard.ts';
 import { NotFound } from './NotFound.tsx';
 import { ScheduleControl } from './dm/ScheduleControls.tsx';
-import { formatInZone, utcToZoned, zonedToUtc } from '../lib/schedule.ts';
+import { GazetteQueue } from './dm/GazetteQueue.tsx';
+import { campaignDay, formatInZone, utcToZoned, zonedToUtc } from '../lib/schedule.ts';
+import { addDays, summarizeQueue } from '../lib/gazetteQueue.ts';
 import { duplicateHeadlines, parseGazettePackage, type PackageStory } from '../lib/gazettePackage.ts';
 
 /** Plain text from Markdown, for standfirsts and excerpts. */
@@ -463,6 +465,10 @@ export function GazetteDesk() {
       <p className="muted">Every story goes Draft → In review → Approved → Printed (now, or on a date you choose). Players see nothing until it is printed, and taking a story back to draft un-prints it at once. Editing a printed story makes a revision: players keep the printed version until you approve the revision. Assistants can draft stories; only you, here, can approve and print them. See <code>docs/chronicle/GOBLIN-GAZETTE.md</code>.</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="form-ok" role="status">{notice}</p>}
+      {news.data && (
+        <GazetteQueue zone={zone} onChanged={(m) => { setNotice(m); news.reload(); }}
+          stories={all.filter((s) => !isPublished(s)).map((s) => ({ id: s.id, slug: s.slug, title: s.title, version: s.version, scheduledAt: s.scheduledAt, approved: s.news?.review_state === 'approved', section: s.news?.section }))} />
+      )}
       <GazetteImport onImported={(m) => { setNotice(m); setProposalsKey((k) => k + 1); }} />
       <NewsProposals key={proposalsKey} onDone={(m) => { setNotice(m); news.reload(); }} />
       <h2>On the desk</h2>
@@ -500,7 +506,7 @@ function GazetteImport({ onImported }: { onImported: (message: string) => void }
       const parsed = parseGazettePackage(text, zone);
       const dup = duplicateHeadlines(parsed.stories, existing);
       setFile({ name: f.name, ...parsed, zone, dup });
-      setInclude(new Set(parsed.stories.filter((s) => s.problems.length === 0 && !dup.has(s.index)).map((s) => s.index)));
+      setInclude(new Set(parsed.stories.filter((s) => s.problems.length === 0 && !dup.has(s.index) && s.ready).map((s) => s.index)));
       setSection(Object.fromEntries(parsed.stories.map((s) => [s.index, s.section ?? ''])));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not read that file.');
@@ -513,7 +519,7 @@ function GazetteImport({ onImported }: { onImported: (message: string) => void }
     setBusy(true); setError('');
     try {
       const n = await importGazetteStories(chosen.map((s) => ({
-        title: s.headline, subtitle: s.subtitle, body: s.body, section: section[s.index] as NewsSection, reliability: s.reliability!, reporter: s.reporter!, suggested_publish_at: s.suggestedAt,
+        title: s.headline, subtitle: s.subtitle, body: s.body, section: section[s.index] as NewsSection, reliability: s.reliability!, reporter: s.reporter!, suggested_publish_at: s.suggestedAt, based_on: s.sources, warnings: s.dmNotes.map((n) => `DM note: ${n}`),
       })));
       setFile(null);
       onImported(`${n} ${n === 1 ? 'story' : 'stories'} added to “Waiting for your approval”. Read them there, then approve and schedule.`);
@@ -544,6 +550,9 @@ function GazetteImport({ onImported }: { onImported: (message: string) => void }
                     onChange={() => setInclude((c) => { const n = new Set(c); if (n.has(s.index)) n.delete(s.index); else n.add(s.index); return n; })} /> <strong>{s.headline}</strong></label>
                   {s.subtitle && <p className="fine-print"><em>{s.subtitle}</em></p>}
                   <p className="fine-print">By {s.byline || '?'}{s.reporter ? '' : ' (not on the staff list)'} · {s.reliability ? RELIABILITY[s.reliability].label : 'no reliability'} · {s.suggestedAt ? formatInZone(s.suggestedAt, file.zone) : 'no time given'}</p>
+                  {!s.ready && <p className="fine-print">Marked as not ready in the file: left unticked.</p>}
+                  {s.dmNotes.length > 0 && <ul className="fine-print dm-only" aria-label="DM notes (never printed)">{s.dmNotes.map((n) => <li key={n}>{n}</li>)}</ul>}
+                  {s.sources.length > 0 && <p className="fine-print">Sources: {s.sources.join(', ')}</p>}
                   {s.problems.map((p) => <p key={p} className="form-error">{p}</p>)}
                   {file.dup.has(s.index) && <p className="form-error">Duplicate: {file.dup.get(s.index)} It will not be imported.</p>}
                   {!blocked && (
@@ -613,6 +622,31 @@ function NewsProposals({ onDone }: { onDone: (message: string) => void }) {
       setError(e instanceof Error ? `That did not work: ${e.message}` : 'That did not work. Try again.');
     } finally {
       setBusy('');
+    }
+  }
+  // One story per morning, after the queue: the same mornings news_schedule_daily would choose.
+  async function fillDaily() {
+    setError('');
+    try {
+      const [scheduled, morning] = await Promise.all([listScheduled(), getGazetteTime()]);
+      const future = [...scheduled.values()].filter((t) => new Date(t).getTime() > Date.now());
+      const taken = new Set(future.map((t) => utcToZoned(t, zone).slice(0, 10)));
+      let day = summarizeQueue(future, zone, campaignDay(new Date(), zone)).nextFree;
+      const nextMode: Record<string, 'schedule'> = {};
+      const nextWhen: Record<string, string> = {};
+      // In package order: by suggested time where there is one, then as listed.
+      const ordered = [...picked].sort((a, b) => (a.suggested_publish_at ?? '\uffff').localeCompare(b.suggested_publish_at ?? '\uffff'));
+      for (const p of ordered) {
+        while (taken.has(day)) day = addDays(day, 1);
+        nextMode[p.id] = 'schedule';
+        nextWhen[p.id] = `${day}T${morning}`;
+        day = addDays(day, 1);
+      }
+      setConfirmed(false);
+      setMode((m) => ({ ...m, ...nextMode }));
+      setWhen((w) => ({ ...w, ...nextWhen }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not read the schedule.');
     }
   }
   async function approveBatch() {
@@ -694,6 +728,12 @@ function NewsProposals({ onDone }: { onDone: (message: string) => void }) {
           <strong>{picked.length}</strong> chosen
           {pending.length > 1 && <> · <button type="button" className="link-button" onClick={() => { setConfirmed(false); setChosen(new Set(pending.map((x) => x.id))); }}>Choose all</button> · <button type="button" className="link-button" onClick={() => { setConfirmed(false); setChosen(new Set()); }}>Clear</button></>}
         </p>
+        {picked.length > 1 && (
+          <p className="fine-print">
+            <button type="button" className="button small secondary" disabled={busy !== ''} onClick={() => void fillDaily()}>Schedule one per morning</button>
+            {' '}Fills the chosen stories, in list order, into the mornings after the stories already scheduled, at the Gazette’s morning time. Check the times before approving.
+          </p>
+        )}
         {unread.length > 0 && <p className="fine-print">Read every chosen story first (“Read it”): {unread.length} not read yet.</p>}
         <label className="checkbox">
           <input type="checkbox" checked={confirmed} disabled={picked.length === 0 || unread.length > 0} onChange={(ev) => setConfirmed(ev.target.checked)} />

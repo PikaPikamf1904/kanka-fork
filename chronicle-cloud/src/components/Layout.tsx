@@ -228,6 +228,7 @@ export function Layout() {
             <NavLink to="/mysteries"><span className="nav-glyph" aria-hidden="true">✦</span>Mysteries</NavLink>
             <NavLink to="/saved"><span className="nav-glyph" aria-hidden="true">★</span>Saved pages</NavLink>
             <NavLink to="/journal"><span className="nav-glyph" aria-hidden="true">✎</span>Journal</NavLink>
+            <NavLink to="/treasury"><span className="nav-glyph" aria-hidden="true">⚖</span>Treasury</NavLink>
             <NavLink to="/scratchpad"><span className="nav-glyph" aria-hidden="true">✐</span>My scratchpad</NavLink>
             <NavLink to="/wander"><span className="nav-glyph" aria-hidden="true">⚐</span>Wander</NavLink>
             <NavLink to="/maps"><span className="nav-glyph" aria-hidden="true">⌘</span>Maps</NavLink>

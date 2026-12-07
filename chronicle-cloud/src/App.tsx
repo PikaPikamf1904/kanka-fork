@@ -50,6 +50,7 @@ const ImportBatchesPage = lazy(() => import('./pages/dm/ImportPages.tsx').then((
 const ImportReviewPage = lazy(() => import('./pages/dm/ImportPages.tsx').then((m) => ({ default: m.ImportReviewPage })));
 const gazette = (name: 'GazetteFront' | 'GazetteLetters' | 'GazetteArchive' | 'GazetteArticle' | 'GazetteDesk' | 'GazetteEditor') =>
   lazy(() => import('./pages/GazettePages.tsx').then((m) => ({ default: m[name] })));
+const TreasuryPage = lazy(() => import('./pages/TreasuryPage.tsx').then((m) => ({ default: m.TreasuryPage })));
 const GazetteFront = gazette('GazetteFront');
 const GazetteArchive = gazette('GazetteArchive');
 const GazetteLetters = gazette('GazetteLetters');
@@ -143,6 +144,7 @@ const router = createBrowserRouter([
       { path: '/saved', element: page(<SavedPage />) },
       { path: '/scratchpad', element: page(<ScratchpadPage />) },
       { path: '/journal', element: page(<JournalPage />) },
+      { path: '/treasury', element: page(<TreasuryPage />) },
       {
         path: '/dm',
         element: <DmOnly><Outlet /></DmOnly>,

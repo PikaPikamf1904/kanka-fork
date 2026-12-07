@@ -142,7 +142,7 @@ describe('accept, approve and schedule in one action', () => {
     const id = await file('Zz Once', inFuture(60));
     await batch([{ id, at: inFuture(60) }]);
     await refused(batch([{ id, at: inFuture(90) }]), 'CONFLICT', /already accepted/);
-    await refused(batch([]), 'VALIDATION_FAILED', /between 1 and 20/);
+    await refused(batch([]), 'VALIDATION_FAILED', /between 1 and 40/);
     await refused(batch([{ id: 'not-a-uuid' }]), 'VALIDATION_FAILED', /not valid/);
     const other = await file('Zz Both');
     await refused(batch([{ id: other, at: inFuture(60), print_now: true }]), 'VALIDATION_FAILED', /not both/);

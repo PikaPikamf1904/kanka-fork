@@ -9,14 +9,20 @@
 //   **By Name, Title**
 //   **Reliability: Rumor**
 //   **Section: War**            (optional; otherwise the DM chooses)
+//   **Sources: session-12; the-quarry**   (optional; wiki pages the story draws on, DM-only)
+//   **DM note: …**              (optional, repeatable; DM-only, never printed)
+//   **Status: Draft**           (optional; anything but Approved/Ready is left unticked)
 //   …body…
 //   ---
 //
 // A top-level heading ("# Notes", "# Letters", …) ends the story before it: anything under it, up to
 // the next story heading, is not part of any story. Story bodies may use ### subheadings.
+// DM notes and sources go to the proposal's DM-only fields; a DM note written inside the body is
+// refused rather than printed.
 import type { NewsReliability, NewsSection } from './gazette.ts';
 import { SECTIONS, STAFF } from './gazette.ts';
 import { zonedToUtc } from './schedule.ts';
+import { slugify } from './slug.ts';
 
 export interface PackageStory {
   /** Position in the file, from 1. */
@@ -31,6 +37,12 @@ export interface PackageStory {
   /** The suggested release instant (ISO), read in the campaign time zone, or null. */
   suggestedAt: string | null;
   body: string;
+  /** Wiki pages the story draws on (slugs). DM-only. */
+  sources: string[];
+  /** Private notes for the DM. Never part of the body. */
+  dmNotes: string[];
+  /** False when the file marks the story as not ready (it is then left unticked). */
+  ready: boolean;
   /** Why this story cannot be imported as it stands. */
   problems: string[];
 }
@@ -77,12 +89,23 @@ export function parseGazettePackage(markdown: string, campaignZone: string): { s
     let byline = '';
     let reliability: NewsReliability | null = null;
     let section: NewsSection | null = null;
-    // The block of bold label lines under the subtitle: byline, reliability, optional section.
+    const sources: string[] = [];
+    const dmNotes: string[] = [];
+    let ready = true;
+    // The block of bold label lines under the subtitle: byline, reliability, and the optional labels.
     for (; i < end; i++) {
       const s = strong(lines[i]!);
       if (s === null) break;
-      const label = /^(reliability|section)\s*:\s*(.+)$/i.exec(s);
-      if (label?.[1]!.toLowerCase() === 'reliability') reliability = RELIABILITY[label[2]!.trim().toLowerCase()] ?? null;
+      const label = /^(reliability|section|sources?|dm notes?|private notes?|status)\s*:\s*(.+)$/i.exec(s);
+      const key = label?.[1]!.toLowerCase().replace(/^(source|dm note|private note)s$/, '$1');
+      if (key === 'source') sources.push(...label![2]!.split(/[;,]/).map((x) => slugify(x)).filter(Boolean));
+      else if (key === 'dm note' || key === 'private note') {
+        const note = label![2]!.trim();
+        // Stored as "DM note: …" in a field of at most 300 characters.
+        if (note.length > 290) problems.push('A DM note is longer than 290 characters.');
+        dmNotes.push(note.slice(0, 290));
+      } else if (key === 'status') ready = /^(approved|ready)$/i.test(label![2]!.trim());
+      else if (key === 'reliability') reliability = RELIABILITY[label![2]!.trim().toLowerCase()] ?? null;
       else if (label?.[1]!.toLowerCase() === 'section') {
         const want = norm(label[2]!);
         section = SECTIONS.find((x) => norm(x.key) === want || norm(x.label) === want || norm(x.short) === want)?.key ?? null;
@@ -95,6 +118,10 @@ export function parseGazettePackage(markdown: string, campaignZone: string): { s
     while (rest.length && rest[0]!.trim() === '') rest.shift();
     while (rest.length && (rest.at(-1)!.trim() === '' || /^-{3,}\s*$/.test(rest.at(-1)!))) rest.pop();
     const body = rest.join('\n');
+    // A note meant for the DM must never reach players: refuse a body that seems to hold one.
+    if (rest.some((l) => /^\s*(?:[*_>]\s*)*(?:\*\*|__)?\s*(?:dm(?:\s+(?:note|only))?|private(?:\s+note)?|spoiler|not for players)\s*:/i.test(l) || /<!--/.test(l))) {
+      problems.push('The text holds what looks like a DM note. Move it into the label block (**DM note: …**) so it is never printed.');
+    }
 
     const reporter = byline ? reporterForByline(byline) : null;
     if (!byline) problems.push('No byline ("**By Name, Title**").');
@@ -112,7 +139,8 @@ export function parseGazettePackage(markdown: string, campaignZone: string): { s
       if (at) suggestedAt = at.toISOString();
       else problems.push(`The date "${date} ${hh}:${mm}" is not valid.`);
     }
-    return { index: n + 1, headline: headline!, subtitle, byline, reporter, reliability, section, suggestedAt, body, problems };
+    if (sources.length > 20) problems.push('More than 20 sources.');
+    return { index: n + 1, headline: headline!, subtitle, byline, reporter, reliability, section, suggestedAt, body, sources: [...new Set(sources)].slice(0, 20), dmNotes, ready, problems };
   });
   return { stories, notes };
 }
